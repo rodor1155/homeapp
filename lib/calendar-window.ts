@@ -106,8 +106,17 @@ export function adjacentWindow(
   return calendarWindowForAnchor(nextAnchor);
 }
 
+export function calendarCacheStorageKeyPrefix(): string {
+  return `hearth-calendar-v${CALENDAR_CACHE_VERSION}-`;
+}
+
 export function calendarCacheStorageKey(householdId: string): string {
-  return `hearth-calendar-v${CALENDAR_CACHE_VERSION}-${householdId}`;
+  return `${calendarCacheStorageKeyPrefix()}${householdId}`;
+}
+
+/** Reserved for client-side draft inbound feed URLs during the link flow (same version bump as payload cache). */
+export function calendarFeedSessionStorageKeyPrefix(): string {
+  return `hearth-calendar-feed-v${CALENDAR_CACHE_VERSION}-`;
 }
 
 export type CalendarCacheEnvelope<T> = {

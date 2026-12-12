@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ClearOfflineCacheOnMount from "@/components/ClearOfflineCacheOnMount";
 import AppMark from "@/components/AppMark";
 import { LedgerPage, Wordmark } from "@/components/ui";
 import { appTitle } from "@/lib/brand";
@@ -11,6 +12,7 @@ export const metadata = {
 export default function AccountDeletedPage() {
   return (
     <div className="min-h-dvh bg-paper">
+      <ClearOfflineCacheOnMount />
       <LedgerPage size="reading" center>
         <div className="flex flex-col items-center gap-4 text-center">
           <div className="flex items-center gap-2.5">
