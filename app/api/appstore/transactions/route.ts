@@ -6,6 +6,7 @@ import {
 } from "@/lib/appstore/entitlement";
 import { appStoreConfig } from "@/lib/appstore/config";
 import {
+  AppStoreSubscriptionClaimConflict,
   applySubscriptionEvent,
   findAppStoreSubscription,
   householdExists,
@@ -136,13 +137,24 @@ export async function POST(request: Request) {
         }
       }
 
-      const { row } = await applySubscriptionEvent(
-        admin,
-        { transaction, environment },
-        householdId,
-        existing,
-        user.id
-      );
+      let row;
+      try {
+        ({ row } = await applySubscriptionEvent(
+          admin,
+          { transaction, environment },
+          householdId,
+          existing,
+          user.id
+        ));
+      } catch (error) {
+        if (error instanceof AppStoreSubscriptionClaimConflict) {
+          return fail(
+            409,
+            "This Apple subscription is already linked to another household."
+          );
+        }
+        throw error;
+      }
       const entitled = isAppStoreRowEntitled(row);
       const endsAt = accessEndsAt(row);
       if (

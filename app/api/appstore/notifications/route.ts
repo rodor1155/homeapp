@@ -4,6 +4,7 @@ import {
 } from "@/lib/appstore/entitlement";
 import { appStoreConfig } from "@/lib/appstore/config";
 import {
+  AppStoreSubscriptionClaimConflict,
   applySubscriptionEvent,
   findAppStoreSubscription,
   householdExists,
@@ -116,19 +117,30 @@ export async function POST(request: Request) {
       return Response.json({ ...received, outcome: "no household yet" });
     }
 
-    const { applied } = await applySubscriptionEvent(
-      admin,
-      {
-        transaction,
-        renewal,
-        environment,
-        notificationType,
-        notificationSubtype: payload.subtype ?? null,
-        notificationSignedDate: payload.signedDate,
-      },
-      householdId,
-      existing
-    );
+    let applied: boolean;
+    try {
+      ({ applied } = await applySubscriptionEvent(
+        admin,
+        {
+          transaction,
+          renewal,
+          environment,
+          notificationType,
+          notificationSubtype: payload.subtype ?? null,
+          notificationSignedDate: payload.signedDate,
+        },
+        householdId,
+        existing
+      ));
+    } catch (error) {
+      if (error instanceof AppStoreSubscriptionClaimConflict) {
+        return Response.json({
+          ...received,
+          outcome: "already linked to another household",
+        });
+      }
+      throw error;
+    }
     return Response.json({
       ...received,
       outcome: applied ? "recorded" : "older than stored state",
