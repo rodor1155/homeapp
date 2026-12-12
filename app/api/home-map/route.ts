@@ -4,7 +4,11 @@ import {
   verifyHomeMapToken,
   HOME_MAP_COORD_DECIMALS,
 } from "@/lib/home-map";
-import { cacheGet, cacheSet, takeToken } from "@/lib/rate-limit";
+import {
+  homeMapStitchCacheGet,
+  homeMapStitchCacheSet,
+} from "@/lib/home-map-stitch-cache";
+import { takeToken } from "@/lib/rate-limit";
 import { createClient } from "@/lib/supabase-server";
 
 /* Stitches a map mosaic around the home so the hero can show the road and
@@ -72,14 +76,14 @@ export async function GET(request: Request) {
   }
 
   const cacheKey = `home-map:png:v3:${style}:${lat.toFixed(HOME_MAP_COORD_DECIMALS)}:${lng.toFixed(HOME_MAP_COORD_DECIMALS)}`;
-  const cached = cacheGet<Buffer>(cacheKey);
+  const cached = homeMapStitchCacheGet(cacheKey);
   if (cached) {
     return pngResponse(cached);
   }
 
   try {
     const png = await stitchMap(lat, lng, style);
-    cacheSet(cacheKey, png, STITCH_CACHE_TTL_MS);
+    homeMapStitchCacheSet(cacheKey, png, STITCH_CACHE_TTL_MS);
     return pngResponse(png);
   } catch (error) {
     console.error("[home-map] stitch failed", error);
