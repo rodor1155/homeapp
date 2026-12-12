@@ -1,11 +1,17 @@
 import {
+  CHECKOUT_ALREADY_SUBSCRIBED,
   createStripeClient,
+  findOpenCheckoutSessionForPrice,
+  findPayingStripeSubscription,
+  isPaidStatus,
   isStripeConfigured,
   loadSubscription,
+  patchFromSubscription,
   planKeyFor,
   priceIdFor,
   returnUrl,
   saveSubscription,
+  stripeIdempotencyKey,
   type BillingInterval,
 } from "@/lib/billing";
 import { loadHouseholdContext } from "@/lib/household";
@@ -62,16 +68,26 @@ export async function POST(request: Request) {
   }
 
   try {
-    const stripe = createStripeClient();
     const existing = await loadSubscription(household.id);
+
+    if (isPaidStatus(existing?.status)) {
+      return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
+    }
+
+    const stripe = createStripeClient();
     let customerId = existing?.stripe_customer_id ?? null;
 
     if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email ?? undefined,
-        name: household.name,
-        metadata: { household_id: household.id },
-      });
+      const customer = await stripe.customers.create(
+        {
+          email: user.email ?? undefined,
+          name: household.name,
+          metadata: { household_id: household.id },
+        },
+        {
+          idempotencyKey: stripeIdempotencyKey("customer", household.id),
+        }
+      );
       customerId = customer.id;
 
       // Remembered now so a second attempt reuses the customer, and so the
@@ -84,6 +100,30 @@ export async function POST(request: Request) {
       }
     }
 
+    const paying = await findPayingStripeSubscription(stripe, customerId);
+    if (paying) {
+      const { error } = await saveSubscription(household.id, {
+        stripe_customer_id: customerId,
+        ...patchFromSubscription(paying),
+      });
+      if (error) {
+        console.error(
+          "[billing] could not sync an active Stripe subscription",
+          error
+        );
+      }
+      return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
+    }
+
+    const reusable = await findOpenCheckoutSessionForPrice(
+      stripe,
+      customerId,
+      price
+    );
+    if (reusable?.url) {
+      return Response.json({ url: reusable.url });
+    }
+
     // The trial is for a household's first subscription only, as it is on
     // the App Store, so cancelling and subscribing again does not repeat it.
     const trial =
@@ -91,18 +131,29 @@ export async function POST(request: Request) {
         ? { trial_period_days: YEARLY_TRIAL_DAYS }
         : {};
 
-    const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      customer: customerId,
-      line_items: [{ price, quantity: 1 }],
-      // Both, because the row may not exist yet when the event arrives.
-      client_reference_id: household.id,
-      metadata: { household_id: household.id },
-      subscription_data: { metadata: { household_id: household.id }, ...trial },
-      success_url: returnUrl("/settings?billing=success"),
-      cancel_url: returnUrl("/settings"),
-      allow_promotion_codes: true,
-    });
+    const session = await stripe.checkout.sessions.create(
+      {
+        mode: "subscription",
+        customer: customerId,
+        line_items: [{ price, quantity: 1 }],
+        // Both, because the row may not exist yet when the event arrives.
+        client_reference_id: household.id,
+        metadata: { household_id: household.id },
+        subscription_data: { metadata: { household_id: household.id }, ...trial },
+        success_url: returnUrl("/settings?billing=success"),
+        cancel_url: returnUrl("/settings"),
+        allow_promotion_codes: true,
+      },
+      {
+        // Status + subscription id in the key so a legitimate resubscribe after
+        // cancel is not deduped against an earlier attempt the same day.
+        idempotencyKey: stripeIdempotencyKey(
+          "checkout",
+          household.id,
+          `${price}-${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}`
+        ),
+      }
+    );
 
     if (!session.url) {
       return Response.json(
