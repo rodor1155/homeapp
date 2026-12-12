@@ -12,6 +12,7 @@ import { getEntitlements, UPGRADE_MESSAGE } from "@/lib/billing";
 import { insertHouseholdInvite } from "@/lib/gated-inserts";
 import { queryActiveMembership } from "@/lib/household";
 import { publicAppOrigin } from "@/lib/public-app-origin";
+import { guardInviteAcceptEmail } from "@/lib/invite-accept";
 import { createClient } from "@/lib/supabase-server";
 
 export type InviteLinkState =
@@ -141,7 +142,8 @@ export async function acceptInviteLink(token: string): Promise<InviteLinkState> 
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "You are not signed in." };
+  const guard = guardInviteAcceptEmail(user);
+  if (!guard.ok) return { error: guard.error };
 
   const { error } = await supabase.rpc("accept_household_invite_link", {
     p_token: token,

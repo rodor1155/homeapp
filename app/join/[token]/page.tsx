@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import PreAppShell from "@/components/PreAppShell";
 import type { JoinView } from "@/components/invite/JoinHouseholdContent";
+import { isEmailVerified } from "@/lib/auth-email";
 import { loadInviteLinkPreview } from "@/lib/invite-links";
 import { createClient } from "@/lib/supabase-server";
 import { appTitle } from "@/lib/brand";
@@ -24,7 +25,9 @@ export default async function JoinPage(props: PageProps<"/join/[token]">) {
   const joinPath = `/join/${token}`;
 
   let view: JoinView;
-  if (user && preview.already_member) {
+  if (user && !isEmailVerified(user)) {
+    view = "email-unverified";
+  } else if (user && preview.already_member) {
     view = "already-member";
   } else if (preview.status !== "valid") {
     view = preview.status;
@@ -34,11 +37,22 @@ export default async function JoinPage(props: PageProps<"/join/[token]">) {
     view = "confirm";
   }
 
+  const clientPreview =
+    view === "email-unverified"
+      ? {
+          household_name: "",
+          invited_by_name: "",
+          expires_at: preview.expires_at,
+          status: preview.status,
+          already_member: false,
+        }
+      : preview;
+
   return (
     <PreAppShell>
       <JoinPageClient
         view={view}
-        preview={preview}
+        preview={clientPreview}
         joinPath={joinPath}
         token={token}
       />

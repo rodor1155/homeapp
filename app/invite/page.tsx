@@ -2,6 +2,7 @@ import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import PreAppShell from "@/components/PreAppShell";
 import { Card } from "@/components/ui";
+import { isEmailVerified } from "@/lib/auth-email";
 import { isOnboarded, loadHouseholdContext } from "@/lib/household";
 import { loadPendingInvites } from "@/lib/invites";
 import InviteList from "./InviteList";
@@ -12,6 +13,14 @@ export const metadata = { title: appTitle("Invitations") };
 export default async function InvitePage() {
   const ctx = await loadHouseholdContext();
   if (!ctx.user) return <SignedOutPrompt />;
+
+  if (!isEmailVerified(ctx.user)) {
+    return (
+      <AppShell user={ctx.user}>
+        <ConfirmEmailBeforeInvites email={ctx.user.email} />
+      </AppShell>
+    );
+  }
 
   const invites = await loadPendingInvites(ctx.supabase);
   const settled = isOnboarded(ctx);
@@ -52,6 +61,32 @@ export default async function InvitePage() {
         )}
       </div>
     </AppShell>
+  );
+}
+
+function ConfirmEmailBeforeInvites({ email }: { email?: string | null }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="px-1">
+        <h1 className="text-2xl">Confirm your email</h1>
+        {email ? (
+          <p className="mt-0.5 truncate text-sm text-ink-soft">Signed in as {email}</p>
+        ) : null}
+      </div>
+      <Card className="text-center">
+        <p className="text-sm text-ink-soft">
+          Before you can view or accept household invitations, confirm the email
+          address on your account.
+        </p>
+        <p className="mx-auto mt-3 max-w-sm text-sm text-ink-faint">
+          Open the confirmation link we sent when you signed up, then return here
+          and sign in again. Invitations are only shown for a confirmed address.
+        </p>
+        <Link href="/sign-in?next=/invite" className="btn mt-5">
+          I&apos;ve confirmed — sign in again
+        </Link>
+      </Card>
+    </div>
   );
 }
 
