@@ -5,6 +5,7 @@ import {
   CalendarDays,
   FileText,
   MapPin,
+  MessageCircleQuestion,
   Repeat,
   UtensilsCrossed,
 } from "lucide-react";
@@ -20,10 +21,16 @@ export const metadata = {
 
 export default async function HubPage() {
   const { household } = await requireOnboarded();
-  const data = await loadHubData(household.id);
+  const locale = household.locale ?? "UK";
+  const data = await loadHubData(household.id, locale);
 
   return (
-    <div className="mx-auto grid max-w-[1400px] gap-5 lg:grid-cols-3 lg:gap-6">
+    <div className="mx-auto flex max-w-[1400px] flex-col gap-5 lg:gap-6">
+      {data.showAskHomeStrip && data.askHome ? (
+        <HubAskHomeStrip askHome={data.askHome} />
+      ) : null}
+
+      <div className="grid gap-5 lg:grid-cols-3 lg:gap-6">
       <HubColumn title="Today" icon={CalendarDays} href="/calendar">
         {data.loadFault ? <HubFault message={data.loadFault} /> : null}
         {data.today.length === 0 && !data.loadFault ? (
@@ -103,6 +110,97 @@ export default async function HubPage() {
           </ul>
         )}
       </HubColumn>
+      </div>
+    </div>
+  );
+}
+
+function HubAskHomeStrip({
+  askHome,
+}: {
+  askHome: {
+    pendingCount: number;
+    outNow: { name: string; detail: string }[];
+    liftsTonight: { name: string; detail: string }[];
+  };
+}) {
+  return (
+    <section className="card p-4 sm:p-5">
+      <Link
+        href="/requests"
+        className="mb-3 flex items-center gap-2 text-sage transition-opacity hover:opacity-80"
+      >
+        <MessageCircleQuestion size={22} strokeWidth={1.8} aria-hidden />
+        <h2 className="text-2xl font-semibold text-ink">Ask Home</h2>
+        {askHome.pendingCount > 0 ? (
+          <span className="tnum ml-auto rounded-full bg-amber/20 px-2.5 py-0.5 text-sm font-medium text-accent-text">
+            {askHome.pendingCount} waiting
+          </span>
+        ) : null}
+      </Link>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <HubAskHomeBlock title="Out now">
+          {askHome.outNow.length === 0 ? (
+            <HubEmpty message="Nobody marked out just now." />
+          ) : (
+            <ul className="divide-y divide-rule">
+              {askHome.outNow.map((row) => (
+                <li
+                  key={`${row.name}-${row.detail}`}
+                  className="py-2 first:pt-0 last:pb-0 text-lg"
+                >
+                  <span className="font-medium text-ink">{row.name}</span>
+                  <span className="block truncate text-sage">{row.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </HubAskHomeBlock>
+        <HubAskHomeBlock title="Lifts tonight">
+          {askHome.liftsTonight.length === 0 ? (
+            <HubEmpty message="No lifts left on the board for tonight." />
+          ) : (
+            <ul className="divide-y divide-rule">
+              {askHome.liftsTonight.map((row) => (
+                <li
+                  key={`${row.name}-${row.detail}`}
+                  className="py-2 first:pt-0 last:pb-0 text-lg"
+                >
+                  <span className="font-medium text-ink">{row.name}</span>
+                  <span className="block truncate text-sage">{row.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </HubAskHomeBlock>
+        <HubAskHomeBlock title="Your desk">
+          <p className="text-lg text-ink">
+            {askHome.pendingCount === 0
+              ? "No requests need a decision right now."
+              : askHome.pendingCount === 1
+                ? "One request needs an adult."
+                : `${askHome.pendingCount} requests need an adult.`}
+          </p>
+          <Link href="/requests" className="text-action mt-2 inline-block text-sm">
+            Open requests
+          </Link>
+        </HubAskHomeBlock>
+      </div>
+    </section>
+  );
+}
+
+function HubAskHomeBlock({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <h3 className="mb-2 text-sm font-medium text-ink-faint">{title}</h3>
+      {children}
     </div>
   );
 }

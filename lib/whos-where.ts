@@ -3,12 +3,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { calendarDayParts, type FamilyList } from "@/lib/family";
 
-/**
- * Launch switch: Who's where is hidden everywhere (Home chips, Family section,
- * Hub column, kid view "You're: ..."), and nothing queries person_day_status.
- * Data, table, actions and components are kept; set to true to bring it back.
- */
-export const WHOS_WHERE_ENABLED = false;
+/** Who's where is on — Home chips, Family, Hub, and kid view load person_day_status. */
+export const WHOS_WHERE_ENABLED = true;
 
 export type PersonDayStatus = {
   id: string;
