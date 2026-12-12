@@ -19,6 +19,27 @@ type StitchEntry = {
 const stitchCache = new Map<string, StitchEntry>();
 let stitchCacheBytes = 0;
 
+/** One in-flight stitch per cache key so concurrent misses share tile fetches. */
+const inflightStitches = new Map<string, Promise<Buffer>>();
+
+/**
+ * Runs `stitch` once per key while a stitch is pending; concurrent callers await
+ * the same promise. Cleared on success or failure so a later request can retry.
+ */
+export function coalesceHomeMapStitch(
+  key: string,
+  stitch: () => Promise<Buffer>
+): Promise<Buffer> {
+  const existing = inflightStitches.get(key);
+  if (existing) return existing;
+
+  const run = stitch().finally(() => {
+    if (inflightStitches.get(key) === run) inflightStitches.delete(key);
+  });
+  inflightStitches.set(key, run);
+  return run;
+}
+
 /** @internal Vitest only — production code never calls this. */
 let byteBudgetOverride: number | null = null;
 
@@ -91,6 +112,7 @@ export function clearHomeMapStitchCache(): void {
   stitchCache.clear();
   stitchCacheBytes = 0;
   byteBudgetOverride = null;
+  inflightStitches.clear();
 }
 
 /** @internal Lower the byte cap in unit tests; pass null to restore production budget. */
