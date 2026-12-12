@@ -65,6 +65,10 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
       ? await loadSubscription(household.id)
       : null;
 
+  const viewerRole =
+    members.find((member) => member.user_id === user.id)?.role ?? "member";
+  const canManageStripeBilling = viewerRole === "owner";
+
   return (
     <div className="flex flex-col gap-4">
       <div className="px-1">
@@ -117,6 +121,7 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
               : (subscription?.cancel_at_period_end ?? false)
           }
           justPaid={billing === "success"}
+          canManageStripeBilling={canManageStripeBilling}
         />
       </Card>
 

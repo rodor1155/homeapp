@@ -29,6 +29,8 @@ type Props = {
   periodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   justPaid: boolean;
+  /** Stripe portal (cancel, card, invoices) — household owner only. */
+  canManageStripeBilling: boolean;
 };
 
 function formatDate(iso: string, locale: Locale): string {
@@ -51,6 +53,7 @@ export default function PlanPanel({
   periodEnd,
   cancelAtPeriodEnd,
   justPaid,
+  canManageStripeBilling,
 }: Props) {
   const shell = useCapacitorNativeState();
   const [pending, setPending] = useState<string | null>(null);
@@ -160,19 +163,26 @@ export default function PlanPanel({
 
         {error ? <p className="text-sm mark-fault">{error}</p> : null}
 
-        <div>
-          <Button
-            type="button"
-            variant="quiet"
-            disabled={pending !== null}
-            onClick={() => open("portal", "/api/stripe/portal")}
-          >
-            {pending ? "Opening…" : "Manage billing"}
-          </Button>
-          <p className="mt-2 text-xs text-ink-faint">
-            Change card, see invoices, or cancel in one click.
+        {canManageStripeBilling ? (
+          <div>
+            <Button
+              type="button"
+              variant="quiet"
+              disabled={pending !== null}
+              onClick={() => open("portal", "/api/stripe/portal")}
+            >
+              {pending ? "Opening…" : "Manage billing"}
+            </Button>
+            <p className="mt-2 text-xs text-ink-faint">
+              Change card, see invoices, or cancel in one click.
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs text-ink-faint">
+            Billing is managed by the household owner — they can change card,
+            view invoices, or cancel from this page on their account.
           </p>
-        </div>
+        )}
       </div>
     );
   }
