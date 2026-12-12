@@ -12,6 +12,7 @@ const PROTECTED_PREFIXES = [
   "/family",
   "/hub",
   "/lists",
+  "/requests",
   "/settings",
   "/onboarding",
   "/internal",

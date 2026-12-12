@@ -23,7 +23,13 @@ import {
   todayIso,
   WHOS_WHERE_ENABLED,
 } from "@/lib/whos-where";
+import {
+  householdHasAnyRequests,
+  loadAskHomeHubStrip,
+  type AskHomeHubStrip,
+} from "@/lib/ask-home";
 import { createClient } from "@/lib/supabase-server";
+import type { Locale } from "@/lib/household";
 
 export type HubTodayRow = {
   key: string;
@@ -57,6 +63,8 @@ export type HubData = {
   meals: HubMealRow[];
   comingUp: HubComingUpRow[];
   loadFault: string | null;
+  askHome: AskHomeHubStrip | null;
+  showAskHomeStrip: boolean;
 };
 
 function addDaysIso(iso: string, days: number): string {
@@ -148,7 +156,10 @@ function mealRows(
 }
 
 /** One load for the kitchen hub — reuses the same family loaders as Home. */
-export async function loadHubData(householdId: string): Promise<HubData> {
+export async function loadHubData(
+  householdId: string,
+  locale: Locale = "UK"
+): Promise<HubData> {
   const supabase = await createClient();
   const date = todayIso();
   const tomorrow = addDaysIso(date, 1);
@@ -208,11 +219,26 @@ export async function loadHubData(householdId: string): Promise<HubData> {
     statusLoad.items.map((s) => [s.person_id, s.status_text])
   );
 
+  const [hasRequests, askHome] = await Promise.all([
+    people.length > 0
+      ? householdHasAnyRequests(supabase, householdId)
+      : Promise.resolve(false),
+    people.length > 0
+      ? loadAskHomeHubStrip(supabase, householdId, locale)
+      : Promise.resolve({
+          pendingCount: 0,
+          outNow: [],
+          liftsTonight: [],
+        }),
+  ]);
+
   return {
     today: todayRows(timetable, routineList, dinner),
     whosWhere: WHOS_WHERE_ENABLED ? whosWhereRows(people, byPerson) : [],
     meals: mealRows(todayMeal, tomorrowMeal),
     comingUp: comingUpRows(comingUp),
     loadFault,
+    askHome: hasRequests ? askHome : null,
+    showAskHomeStrip: people.length > 0 && hasRequests,
   };
 }

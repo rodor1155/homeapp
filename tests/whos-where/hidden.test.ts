@@ -68,9 +68,9 @@ async function enableFlag(enabled: boolean) {
 }
 
 describe("Who's where launch flag", () => {
-  it("ships switched off", async () => {
+  it("ships switched on", async () => {
     const { WHOS_WHERE_ENABLED } = await import("@/lib/whos-where");
-    expect(WHOS_WHERE_ENABLED).toBe(false);
+    expect(WHOS_WHERE_ENABLED).toBe(true);
   });
 
   it("hub-data does not query person_day_status and returns no rows when off", async () => {

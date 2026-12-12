@@ -11,6 +11,7 @@ import {
 import { loadComingUpData } from "./coming-up-data";
 import EveningMapView from "./EveningMapView";
 import InvitesBanner from "./InvitesBanner";
+import RequestsBanner from "./RequestsBanner";
 
 function initials(name: string): string {
   const letters = name
@@ -73,7 +74,10 @@ export default async function EveningMapHome({
       openWeekSheet={openWeekSheet}
       invites={
         <Suspense fallback={null}>
-          <InvitesBanner variant="evening" />
+          <div className="flex flex-col gap-2">
+            <RequestsBanner householdId={householdId} variant="evening" />
+            <InvitesBanner variant="evening" />
+          </div>
         </Suspense>
       }
     />
