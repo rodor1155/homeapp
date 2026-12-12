@@ -1,26 +1,37 @@
 "use client";
 
-import { clearOfflineCache } from "@/lib/clear-offline-cache";
+import { useState } from "react";
+import {
+  clearClientCachesAfterSignOut,
+  postSignOut,
+  signOutRedirectUrl,
+} from "@/lib/sign-out-client";
 
 export default function SignOutButton() {
+  const [busy, setBusy] = useState(false);
+
   return (
-    <form
-      action="/auth/sign-out"
-      method="post"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        // Always submit, even if clearing the offline cache fails.
-        void clearOfflineCache()
-          .catch(() => undefined)
-          .then(() => {
-            form.submit();
-          });
+    <button
+      type="button"
+      disabled={busy}
+      className="text-action text-sm"
+      onClick={() => {
+        if (busy) return;
+        setBusy(true);
+        void (async () => {
+          const outcome = await postSignOut();
+          if (outcome.status === "failed") {
+            setBusy(false);
+            return;
+          }
+          await clearClientCachesAfterSignOut().catch(() => undefined);
+          window.location.assign(
+            signOutRedirectUrl(outcome.response, window.location.origin)
+          );
+        })();
       }}
     >
-      <button type="submit" className="text-action text-sm">
-        Sign out
-      </button>
-    </form>
+      {busy ? "Signing out…" : "Sign out"}
+    </button>
   );
 }
