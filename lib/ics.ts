@@ -20,7 +20,15 @@ import { decodeHtmlEntities } from "@/lib/html-entities";
 export const MAX_EVENTS_PER_FEED = 200;
 
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_BYTES = 2_000_000;
+/**
+ * Largest raw ICS body we will read from one inbound feed refresh.
+ *
+ * Conservative relative to {@link MAX_EVENTS_PER_FEED} (stored after parse) and
+ * the parse-time occurrence cap (5_000): school calendars are usually tens of
+ * kilobytes, so 2 MB leaves room for unusually chatty feeds without letting a
+ * refresh allocate unbounded memory before {@link parseCalendar} runs.
+ */
+export const MAX_CALENDAR_FEED_BYTES = 2_000_000;
 const MAX_REDIRECTS = 3;
 /** Stop reading a feed that is mostly noise long before the sort. */
 const MAX_OCCURRENCES = 5_000;
@@ -234,11 +242,6 @@ export async function fetchCalendar(startUrl: string): Promise<string> {
       );
     }
 
-    const declared = Number(response.headers["content-length"] ?? "");
-    if (Number.isFinite(declared) && declared > MAX_BYTES) {
-      throw new CalendarError("That calendar is too big for us to read.");
-    }
-
     return readCapped(response.body);
   }
 }
@@ -320,13 +323,27 @@ function pinnedHttpsGet(url: URL, pinned: PinnedHost): Promise<PinnedResponse> {
             return;
           }
           activeResponse = response;
+          const declared = Number(
+            headerValue(response.headers["content-length"]) ?? ""
+          );
+          if (
+            Number.isFinite(declared) &&
+            declared > MAX_CALENDAR_FEED_BYTES
+          ) {
+            response.destroy();
+            fail(
+              new CalendarError("That calendar is too big for us to read.")
+            );
+            return;
+          }
+
           const chunks: Buffer[] = [];
           let size = 0;
           let rejected = false;
           response.on("data", (chunk: Buffer) => {
             if (settled) return;
             size += chunk.byteLength;
-            if (size > MAX_BYTES) {
+            if (size > MAX_CALENDAR_FEED_BYTES) {
               rejected = true;
               response.destroy();
               fail(
