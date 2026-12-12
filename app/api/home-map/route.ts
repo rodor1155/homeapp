@@ -5,6 +5,7 @@ import {
   HOME_MAP_COORD_DECIMALS,
 } from "@/lib/home-map";
 import {
+  coalesceHomeMapStitch,
   homeMapStitchCacheGet,
   homeMapStitchCacheSet,
 } from "@/lib/home-map-stitch-cache";
@@ -82,7 +83,9 @@ export async function GET(request: Request) {
   }
 
   try {
-    const png = await stitchMap(lat, lng, style);
+    const png = await coalesceHomeMapStitch(cacheKey, () =>
+      stitchMap(lat, lng, style)
+    );
     homeMapStitchCacheSet(cacheKey, png, STITCH_CACHE_TTL_MS);
     return pngResponse(png);
   } catch (error) {
