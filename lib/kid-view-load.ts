@@ -21,6 +21,11 @@ import {
 } from "@/lib/member-colours";
 import { weekdayForDate } from "@/lib/timetable";
 import { createAdminClient } from "@/lib/supabase-admin";
+import {
+  loadKidPersonLedgerBalance,
+  loadKidPersonRequests,
+} from "@/lib/ask-home";
+import type { Locale } from "@/lib/household";
 import { WHOS_WHERE_ENABLED } from "@/lib/whos-where";
 
 const KID_VIEW_DAY_COUNT = 7;
@@ -338,6 +343,9 @@ export async function loadKidViewForToken(
     timetableRes,
     statusRes,
     schoolRes,
+    householdRes,
+    requestsLoad,
+    balancePence,
   ] = await Promise.all([
     admin
       .from("household_events")
@@ -373,6 +381,9 @@ export async function loadKidViewForToken(
           .lt("starts_at", new Date(rangeEndMs).toISOString())
           .order("starts_at", { ascending: true })
       : Promise.resolve({ data: [] as SchoolRow[], error: null }),
+    admin.from("households").select("locale").eq("id", householdId).maybeSingle(),
+    loadKidPersonRequests(admin, householdId, personId, 10),
+    loadKidPersonLedgerBalance(admin, householdId, personId),
   ]);
 
   const events = (eventsRes.data ?? []) as EventRow[];
@@ -435,6 +446,8 @@ export async function loadKidViewForToken(
     };
   });
 
+  const locale = (householdRes.data?.locale as Locale | undefined) ?? "UK";
+
   return {
     firstName: firstName(person.name as string),
     colour: personColourKey(
@@ -444,5 +457,11 @@ export async function loadKidViewForToken(
     birthdayCountdown,
     todayLabel: LONDON_LONG_DATE.format(now),
     days,
+    askHome: {
+      locale,
+      balancePence,
+      requests: requestsLoad.items,
+      requestsFault: requestsLoad.fault,
+    },
   };
 }

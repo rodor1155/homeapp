@@ -22,7 +22,13 @@ function fakeClient() {
                 colour: null,
                 sort_order: 0,
               }
-            : null;
+            : table === "households"
+              ? { locale: "UK" }
+              : null;
+      const rowMulti =
+        table === "house_requests" || table === "house_ledger_entries"
+          ? []
+          : null;
       const chain: Record<string, unknown> = {};
       for (const m of [
         "select",
@@ -40,7 +46,9 @@ function fakeClient() {
       }
       chain.maybeSingle = () => Promise.resolve({ data: row, error: null });
       chain.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
-        Promise.resolve(result).then(res, rej);
+        Promise.resolve(
+          rowMulti !== null ? { data: rowMulti, error: null } : result
+        ).then(res, rej);
       return chain;
     },
   };

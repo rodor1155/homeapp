@@ -5,13 +5,15 @@ import {
   memberColourSoftVar,
   memberColourVar,
 } from "@/lib/member-colours";
+import KidAskSection from "./KidAskSection";
 import KidViewRefresh from "./KidViewRefresh";
 
 type Props = {
   data: KidViewPayload;
+  token: string;
 };
 
-export default function KidView({ data }: Props) {
+export default function KidView({ data, token }: Props) {
   const today = data.days.find((day) => day.isToday) ?? data.days[0];
   const upcoming = data.days.filter((day) => !day.isToday);
   const memberStyle = {
@@ -45,6 +47,8 @@ export default function KidView({ data }: Props) {
             </p>
           ) : null}
         </header>
+
+        <KidAskSection token={token} askHome={data.askHome} />
 
         {today ? (
           <section className="card flex flex-col gap-4 p-5 sm:p-6">

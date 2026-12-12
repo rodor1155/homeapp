@@ -486,6 +486,202 @@ export async function loadAskHomeHubStrip(
   return { pendingCount, outNow, liftsTonight };
 }
 
+export const KID_REQUEST_SUMMARY_MAX = 120;
+export const KID_REQUEST_NOTE_MAX = 300;
+export const KID_REQUEST_WHERE_TO_MAX = 120;
+export const KID_REQUEST_AMOUNT_PENCE_MAX = 100_000;
+
+export type KidFacingRequestStatus =
+  | "waiting"
+  | "approved"
+  | "declined"
+  | "changed"
+  | "cancelled";
+
+export const KID_REQUEST_STATUS_LABEL: Record<KidFacingRequestStatus, string> =
+  {
+    waiting: "Waiting",
+    approved: "Approved",
+    declined: "Declined",
+    changed: "Changed",
+    cancelled: "Cancelled",
+  };
+
+export function kidFacingRequestStatus(row: HouseRequest): KidFacingRequestStatus {
+  if (row.status === "pending") return "waiting";
+  if (row.status === "cancelled") return "cancelled";
+  if (row.status === "declined") return "declined";
+  if (row.status === "approved") {
+    if (
+      row.kind === "go_out" &&
+      row.approved_back_by &&
+      row.approved_back_by !== row.back_by
+    ) {
+      return "changed";
+    }
+    return "approved";
+  }
+  return "waiting";
+}
+
+export type KidHouseRequestInput = {
+  kind: string;
+  summary: string;
+  startsAtLocal: string;
+  backByLocal?: string;
+  whereTo?: string;
+  amountPounds?: string;
+  note?: string;
+};
+
+export type KidHouseRequestValidation =
+  | {
+      ok: true;
+      kind: HouseRequestKind;
+      summary: string;
+      starts_at: string;
+      back_by: string | null;
+      where_to: string | null;
+      amount_pence: number | null;
+      note: string | null;
+    }
+  | { ok: false; error: string };
+
+export function validateKidHouseRequestInput(
+  input: KidHouseRequestInput
+): KidHouseRequestValidation {
+  const kind = input.kind.trim();
+  if (kind !== "go_out" && kind !== "lift" && kind !== "money") {
+    return { ok: false, error: "Pick going out, a lift, or money." };
+  }
+
+  const summary = input.summary.trim();
+  if (!summary) {
+    return { ok: false, error: "Add a short line about what you’re asking for." };
+  }
+  if (summary.length > KID_REQUEST_SUMMARY_MAX) {
+    return { ok: false, error: "That summary is too long — shorten it a bit." };
+  }
+
+  const startsAt = parseLondonDateTimeLocal(input.startsAtLocal.trim());
+  if (!startsAt) {
+    return { ok: false, error: "Pick a valid date and time." };
+  }
+
+  let backBy: string | null = null;
+  if (kind === "go_out") {
+    const backLocal = input.backByLocal?.trim() ?? "";
+    if (!backLocal) {
+      return { ok: false, error: "Going out needs a back-by time." };
+    }
+    backBy = parseLondonDateTimeLocal(backLocal);
+    if (!backBy) {
+      return { ok: false, error: "Pick a valid back-by time." };
+    }
+    if (new Date(backBy) <= new Date(startsAt)) {
+      return { ok: false, error: "Back-by should be after you head out." };
+    }
+  }
+
+  const whereTo = input.whereTo?.trim() ?? "";
+  if (whereTo.length > KID_REQUEST_WHERE_TO_MAX) {
+    return { ok: false, error: "That place name is too long." };
+  }
+
+  const note = input.note?.trim() ?? "";
+  if (note.length > KID_REQUEST_NOTE_MAX) {
+    return { ok: false, error: "That note is too long." };
+  }
+
+  let amountPence: number | null = null;
+  if (kind === "money") {
+    const raw = input.amountPounds?.trim() ?? "";
+    if (!raw) {
+      return { ok: false, error: "Money requests need an amount." };
+    }
+    const normalized = raw.replace(/,/g, "").replace(/^£/, "");
+    const pounds = Number(normalized);
+    if (!Number.isFinite(pounds) || pounds <= 0) {
+      return { ok: false, error: "Enter a positive amount." };
+    }
+    if (pounds > KID_REQUEST_AMOUNT_PENCE_MAX / 100) {
+      return { ok: false, error: "That amount is too large." };
+    }
+    amountPence = Math.round(pounds * 100);
+    if (amountPence <= 0 || amountPence > KID_REQUEST_AMOUNT_PENCE_MAX) {
+      return { ok: false, error: "That amount isn’t allowed." };
+    }
+  }
+
+  return {
+    ok: true,
+    kind,
+    summary,
+    starts_at: startsAt,
+    back_by: backBy,
+    where_to: whereTo || null,
+    amount_pence: amountPence,
+    note: note || null,
+  };
+}
+
+const KID_REQUEST_SELECT = `
+  id,
+  household_id,
+  person_id,
+  kind,
+  summary,
+  where_to,
+  starts_at,
+  back_by,
+  amount_pence,
+  note,
+  status,
+  decided_at,
+  decision_note,
+  approved_back_by,
+  created_at
+`;
+
+/** Last few Ask Home requests for one child (kid link / token page). */
+export async function loadKidPersonRequests(
+  supabase: SupabaseClient,
+  householdId: string,
+  personId: string,
+  limit = 10
+): Promise<AskHomeList<HouseRequest>> {
+  const { data, error } = await supabase
+    .from("house_requests")
+    .select(KID_REQUEST_SELECT)
+    .eq("household_id", householdId)
+    .eq("person_id", personId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) return listFault("loadKidPersonRequests", error.message);
+  return listOk((data as HouseRequest[] | null) ?? []);
+}
+
+/** IOU balance for one person (positive = they owe the household). */
+export async function loadKidPersonLedgerBalance(
+  supabase: SupabaseClient,
+  householdId: string,
+  personId: string
+): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("house_ledger_entries")
+    .select("amount_pence")
+    .eq("household_id", householdId)
+    .eq("person_id", personId);
+
+  if (error) {
+    console.error("[ask-home] loadKidPersonLedgerBalance", error.message);
+    return null;
+  }
+
+  const rows = (data as { amount_pence: number }[] | null) ?? [];
+  return rows.reduce((sum, row) => sum + row.amount_pence, 0);
+}
+
 export function formatRequestWhen(
   row: HouseRequest,
   locale: Locale
