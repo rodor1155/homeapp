@@ -176,6 +176,55 @@ export function isPaidStatus(status: string | null | undefined): boolean {
   return Boolean(status && PAID_STATUSES.includes(status));
 }
 
+/** Shown when checkout would create a second paying Stripe subscription. */
+export const CHECKOUT_ALREADY_SUBSCRIBED =
+  "This household already has an active subscription. Use Manage billing below to change your plan or payment method.";
+
+/**
+ * A paying subscription on the customer in Stripe. Listed separately because
+ * Stripe's list filter accepts one status at a time.
+ */
+export async function findPayingStripeSubscription(
+  stripe: Stripe,
+  customerId: string
+): Promise<Stripe.Subscription | null> {
+  for (const status of PAID_STATUSES) {
+    const page = await stripe.subscriptions.list({
+      customer: customerId,
+      status: status as Stripe.SubscriptionListParams.Status,
+      limit: 1,
+    });
+    if (page.data[0]) return page.data[0];
+  }
+  return null;
+}
+
+/** Reuse an in-progress Checkout for the same price so double-taps share one session. */
+export async function findOpenCheckoutSessionForPrice(
+  stripe: Stripe,
+  customerId: string,
+  priceId: string
+): Promise<Stripe.Checkout.Session | null> {
+  const page = await stripe.checkout.sessions.list({
+    customer: customerId,
+    status: "open",
+    limit: 10,
+    expand: ["data.line_items"],
+  });
+  for (const session of page.data) {
+    if (session.mode !== "subscription" || !session.url) continue;
+    const items = session.line_items?.data ?? [];
+    const matches = items.some((item) => item.price?.id === priceId);
+    if (matches) return session;
+  }
+  return null;
+}
+
+export function stripeIdempotencyKey(kind: string, householdId: string, extra = ""): string {
+  const base = `hearth-${kind}-${householdId}${extra ? `-${extra}` : ""}`;
+  return base.length <= 255 ? base : base.slice(0, 255);
+}
+
 export async function loadSubscription(
   householdId: string
 ): Promise<SubscriptionRow | null> {
