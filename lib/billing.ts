@@ -65,10 +65,12 @@ export type SubscriptionRow = {
   plan: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
+  /** Stripe Event.created (seconds) for the last applied subscription webhook. */
+  last_stripe_event_at: string | null;
 };
 
 export const SUBSCRIPTION_SELECT =
-  "household_id, stripe_customer_id, stripe_subscription_id, status, plan, current_period_end, cancel_at_period_end";
+  "household_id, stripe_customer_id, stripe_subscription_id, status, plan, current_period_end, cancel_at_period_end, last_stripe_event_at";
 
 /** Stripe statuses that count as paid. Everything else is treated as free. */
 const PAID_STATUSES = ["active", "trialing"];
@@ -176,6 +178,36 @@ export function isPaidStatus(status: string | null | undefined): boolean {
   return Boolean(status && PAID_STATUSES.includes(status));
 }
 
+function stripePeriodEndMs(row: Pick<SubscriptionRow, "current_period_end">): number | null {
+  if (!row.current_period_end) return null;
+  const ms = Date.parse(row.current_period_end);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * Whether the stored Stripe row grants access right now. Status alone is not
+ * enough: a stale webhook can leave active with a period end in the past.
+ */
+export function isStripeRowEntitled(
+  row: Pick<SubscriptionRow, "status" | "current_period_end"> | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!row || !isPaidStatus(row.status)) return false;
+  const end = stripePeriodEndMs(row);
+  return end === null || end > now.getTime();
+}
+
+/** True when a webhook event is older than what the row already reflects. */
+export function isStaleStripeEvent(
+  existing: Pick<SubscriptionRow, "last_stripe_event_at"> | null,
+  eventCreatedAtSeconds: number
+): boolean {
+  if (!existing?.last_stripe_event_at || eventCreatedAtSeconds <= 0) return false;
+  const lastMs = Date.parse(existing.last_stripe_event_at);
+  if (Number.isNaN(lastMs)) return false;
+  return eventCreatedAtSeconds * 1000 < lastMs;
+}
+
 /** Shown when checkout would create a second paying Stripe subscription. */
 export const CHECKOUT_ALREADY_SUBSCRIBED =
   "This household already has an active subscription. Use Manage billing below to change your plan or payment method.";
@@ -261,7 +293,7 @@ export async function getEntitlements(
 
   if (isStripeConfigured()) {
     const subscription = await loadSubscription(householdId);
-    if (isPaidStatus(subscription?.status)) return paid("stripe");
+    if (isStripeRowEntitled(subscription)) return paid("stripe");
   }
 
   const appStore = await loadActiveAppStoreSubscription(householdId);
@@ -278,21 +310,66 @@ export async function getEntitlements(
 
 export type SubscriptionPatch = Partial<Omit<SubscriptionRow, "household_id">>;
 
-/** Writes what Stripe told us, creating the household's row if it has none. */
+const ENTITLEMENT_PATCH_KEYS: (keyof SubscriptionPatch)[] = [
+  "stripe_subscription_id",
+  "status",
+  "plan",
+  "current_period_end",
+  "cancel_at_period_end",
+];
+
+function patchTouchesEntitlement(patch: SubscriptionPatch): boolean {
+  return ENTITLEMENT_PATCH_KEYS.some((key) => patch[key] !== undefined);
+}
+
+export type SaveSubscriptionResult = {
+  error: string | null;
+  /** False when a dated Stripe event was older than what is already stored. */
+  applied: boolean;
+};
+
+/**
+ * Writes what Stripe told us, creating the household's row if it has none.
+ *
+ * Pass `stripeEventCreatedAt` (Event.created, unix seconds) for subscription
+ * webhooks and live API snapshots so out-of-order delivery cannot clobber
+ * newer state. Customer-only writes omit it.
+ */
 export async function saveSubscription(
   householdId: string,
-  patch: SubscriptionPatch
-): Promise<{ error: string | null }> {
+  patch: SubscriptionPatch,
+  options: { stripeEventCreatedAt?: number } = {}
+): Promise<SaveSubscriptionResult> {
+  const { stripeEventCreatedAt } = options;
+  const touchesEntitlement = patchTouchesEntitlement(patch);
+
+  if (touchesEntitlement && stripeEventCreatedAt !== undefined) {
+    const existing = await loadSubscription(householdId);
+    if (isStaleStripeEvent(existing, stripeEventCreatedAt)) {
+      return { error: null, applied: false };
+    }
+  }
+
+  const row: Record<string, unknown> = {
+    household_id: householdId,
+    ...patch,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (touchesEntitlement && stripeEventCreatedAt !== undefined && stripeEventCreatedAt > 0) {
+    row.last_stripe_event_at = new Date(stripeEventCreatedAt * 1000).toISOString();
+  }
+
   const supabase = createAdminClient();
-  const { error } = await supabase.from("subscriptions").upsert(
-    {
-      household_id: householdId,
-      ...patch,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "household_id" }
-  );
-  return { error: error?.message ?? null };
+  const { error } = await supabase.from("subscriptions").upsert(row, {
+    onConflict: "household_id",
+  });
+  return { error: error?.message ?? null, applied: true };
+}
+
+/** Unix seconds for a live subscriptions.retrieve — treated like a fresh event. */
+export function stripeSnapshotEventTime(): number {
+  return Math.floor(Date.now() / 1000);
 }
 
 /** The household behind a Stripe customer — how webhook events find us. */

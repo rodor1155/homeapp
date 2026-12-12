@@ -3,8 +3,8 @@ import {
   createStripeClient,
   findOpenCheckoutSessionForPrice,
   findPayingStripeSubscription,
-  isPaidStatus,
   isStripeConfigured,
+  isStripeRowEntitled,
   loadSubscription,
   patchFromSubscription,
   planKeyFor,
@@ -12,6 +12,7 @@ import {
   returnUrl,
   saveSubscription,
   stripeIdempotencyKey,
+  stripeSnapshotEventTime,
   type BillingInterval,
 } from "@/lib/billing";
 import { loadHouseholdContext } from "@/lib/household";
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
   try {
     const existing = await loadSubscription(household.id);
 
-    if (isPaidStatus(existing?.status)) {
+    if (isStripeRowEntitled(existing)) {
       return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
     }
 
@@ -102,10 +103,14 @@ export async function POST(request: Request) {
 
     const paying = await findPayingStripeSubscription(stripe, customerId);
     if (paying) {
-      const { error } = await saveSubscription(household.id, {
-        stripe_customer_id: customerId,
-        ...patchFromSubscription(paying),
-      });
+      const { error } = await saveSubscription(
+        household.id,
+        {
+          stripe_customer_id: customerId,
+          ...patchFromSubscription(paying),
+        },
+        { stripeEventCreatedAt: stripeSnapshotEventTime() }
+      );
       if (error) {
         console.error(
           "[billing] could not sync an active Stripe subscription",
