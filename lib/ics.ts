@@ -92,26 +92,61 @@ function isIpLiteral(host: string): boolean {
 }
 
 /**
+ * IPv4 dotted-quad embedded in an IPv4-mapped IPv6 literal. Node's URL parser
+ * rewrites `::ffff:127.0.0.1` to the hex pair `::ffff:7f00:1`, so callers must
+ * normalise before classifying the address.
+ */
+function ipv4FromMappedIpv6(address: string): string | null {
+  const ip = address.toLowerCase().replace(/^\[|\]$/g, "");
+
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return ip;
+
+  const dottedMapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (dottedMapped) return dottedMapped[1];
+
+  const embeddedDotted = /:ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (embeddedDotted) return embeddedDotted[1];
+
+  const hexPair = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+  if (hexPair) return hextetsToIpv4(hexPair[1], hexPair[2]);
+
+  const nonCanonical = /^::ffff(?::[0-9a-f]{1,4})+:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(
+    ip
+  );
+  if (nonCanonical) {
+    return hextetsToIpv4(nonCanonical[1], nonCanonical[2]);
+  }
+
+  return null;
+}
+
+function hextetsToIpv4(hiPart: string, loPart: string): string {
+  const hi = parseInt(hiPart, 16);
+  const lo = parseInt(loPart, 16);
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
+function isPrivateIpv4(v4: string): boolean {
+  const [a, b] = v4.split(".").map(Number);
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+/**
  * Best-effort "this is not on our own network". Paired with the pinned
  * connect in fetchCalendar so a rebind between resolve and dial is refused.
  */
-function isPrivateAddress(address: string): boolean {
-  const ip = address.toLowerCase();
+export function isPrivateAddress(address: string): boolean {
+  const ip = address.toLowerCase().replace(/^\[|\]$/g, "");
 
-  // IPv4, including the ::ffff:10.0.0.1 form of it.
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
-  const v4 = mapped ? mapped[1] : /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip : null;
-  if (v4) {
-    const [a, b] = v4.split(".").map(Number);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a === 198 && (b === 18 || b === 19)) return true;
-    if (a >= 224) return true;
-    return false;
-  }
+  const v4 = ipv4FromMappedIpv6(ip);
+  if (v4) return isPrivateIpv4(v4);
 
   if (ip === "::" || ip === "::1") return true;
   // Unique-local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8).
