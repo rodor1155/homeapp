@@ -40,7 +40,7 @@ describe("migration 20261028130000_paywall_gated_inserts", () => {
     const files = readdirSync(
       fileURLToPath(new URL("../../supabase/migrations/", import.meta.url))
     ).sort();
-    expect(files.at(-1)).toBe("20261028130000_paywall_gated_inserts.sql");
+    expect(files.at(-1)).toBe("20261212010000_fix_paid_plan_greatest.sql");
   });
 
   it("takes INSERT on both tables away from the Data API roles", () => {
@@ -370,5 +370,29 @@ describe("paid by the server's say-so", () => {
       "household_events",
       expect.objectContaining({ household_id: HOUSEHOLD })
     );
+  });
+});
+
+describe("migration 20261212010000_fix_paid_plan_greatest", () => {
+  const FIX = readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../supabase/migrations/20261212010000_fix_paid_plan_greatest.sql",
+        import.meta.url
+      )
+    ),
+    "utf8"
+  );
+  const fixSql = FIX.replace(/--[^\n]*/g, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+  it("replaces pg_catalog.greatest with accessEndsAt-equivalent CASE", () => {
+    expect(fixSql).not.toContain("pg_catalog.greatest");
+    expect(fixSql).toContain("when a.expires_at is null then a.grace_period_expires_at");
+    expect(fixSql).toContain(
+      "when a.grace_period_expires_at > a.expires_at then a.grace_period_expires_at"
+    );
+    expect(fixSql).toContain("else a.expires_at");
   });
 });
