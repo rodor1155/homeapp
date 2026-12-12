@@ -36,11 +36,21 @@ function functionSql(name: string): string {
 
 describe("migration 20261028130000_paywall_gated_inserts", () => {
   it("sorts after every other migration", async () => {
+    // Paywall must run after the tables and grants it depends on, not be the newest file forever.
+    const PAYWALL = "20261028130000_paywall_gated_inserts.sql";
+    const mustRunAfter = [
+      "20260908110821_households_membership_properties.sql",
+      "20261020120000_explicit_data_api_grants.sql",
+    ];
     const { readdirSync } = await import("node:fs");
     const files = readdirSync(
       fileURLToPath(new URL("../../supabase/migrations/", import.meta.url))
     ).sort();
-    expect(files.at(-1)).toBe("20261028130000_paywall_gated_inserts.sql");
+    expect(files).toContain(PAYWALL);
+    for (const earlier of mustRunAfter) {
+      expect(files).toContain(earlier);
+      expect(PAYWALL.localeCompare(earlier)).toBeGreaterThan(0);
+    }
   });
 
   it("takes INSERT on both tables away from the Data API roles", () => {
