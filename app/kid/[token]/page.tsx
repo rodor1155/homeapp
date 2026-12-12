@@ -40,5 +40,5 @@ export default async function KidViewPage(props: PageProps<"/kid/[token]">) {
   const data = await loadKidViewForToken(token);
   if (!data) notFound();
 
-  return <KidView data={data} />;
+  return <KidView data={data} token={token} />;
 }

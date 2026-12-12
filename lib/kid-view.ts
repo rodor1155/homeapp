@@ -1,5 +1,7 @@
 // Kid view — client-safe types, token shape and demo payload for dev previews.
 
+import type { HouseRequest } from "@/lib/ask-home";
+import type { Locale } from "@/lib/household";
 import type { MemberColourKey } from "@/lib/member-colours";
 
 /** 256-bit token → base64url without padding (same shape as the ICS feed). */
@@ -35,6 +37,13 @@ export type KidViewDay = {
   items: KidViewItem[];
 };
 
+export type KidViewAskHome = {
+  locale: Locale;
+  balancePence: number | null;
+  requests: HouseRequest[];
+  requestsFault: string | null;
+};
+
 export type KidViewPayload = {
   firstName: string;
   colour: MemberColourKey;
@@ -42,6 +51,7 @@ export type KidViewPayload = {
   birthdayCountdown: { sleeps: number; date: string } | null;
   todayLabel: string;
   days: KidViewDay[];
+  askHome: KidViewAskHome;
 };
 
 export function kidViewIcon(kind: KidViewItemKind): string {
@@ -129,4 +139,29 @@ export const DEMO_KID_VIEW: KidViewPayload = {
       ],
     },
   ],
+  askHome: {
+    locale: "UK",
+    balancePence: -350,
+    requestsFault: null,
+    requests: [
+      {
+        id: "demo-req-1",
+        household_id: "demo-household",
+        person_id: "demo-person",
+        kind: "go_out",
+        summary: "Cinema with Jess",
+        where_to: null,
+        starts_at: "2026-09-26T17:00:00.000Z",
+        back_by: "2026-09-26T21:00:00.000Z",
+        amount_pence: null,
+        note: null,
+        status: "pending",
+        decided_at: null,
+        decision_note: null,
+        approved_back_by: null,
+        created_at: "2026-09-26T12:00:00.000Z",
+        household_people: null,
+      },
+    ],
+  },
 };
