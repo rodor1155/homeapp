@@ -4,7 +4,7 @@ import {
   loadSubscription,
   returnUrl,
 } from "@/lib/billing";
-import { loadHouseholdContext } from "@/lib/household";
+import { loadHouseholdContext, queryActiveMembership } from "@/lib/household";
 import {
   isNativeShellRequest,
   WEB_CHECKOUT_BLOCKED_MESSAGE,
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     return Response.json({ error: WEB_CHECKOUT_BLOCKED_MESSAGE }, { status: 403 });
   }
 
-  const { user, household } = await loadHouseholdContext();
+  const { supabase, user, household } = await loadHouseholdContext();
   if (!user) {
     return Response.json({ error: "You are not signed in." }, { status: 401 });
   }
@@ -28,6 +28,14 @@ export async function POST(request: Request) {
     return Response.json(
       { error: "No household found for your account." },
       { status: 400 }
+    );
+  }
+
+  const { data: membership } = await queryActiveMembership(supabase, user.id);
+  if (membership?.role !== "owner") {
+    return Response.json(
+      { error: "Only the household owner can manage billing." },
+      { status: 403 }
     );
   }
 

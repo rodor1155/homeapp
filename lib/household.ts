@@ -37,6 +37,7 @@ const MEMBERSHIP_SELECT =
 
 export type ActiveMembership = {
   household_id: string;
+  role: string;
 };
 
 /**
@@ -49,7 +50,7 @@ export async function queryActiveMembership(
 ): Promise<{ data: ActiveMembership | null; error: PostgrestError | null }> {
   const { data, error } = await supabase
     .from("household_members")
-    .select("household_id")
+    .select("household_id, role")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(1)
