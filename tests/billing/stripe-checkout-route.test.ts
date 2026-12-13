@@ -8,6 +8,7 @@ const userId = "user_test_checkout";
 const priceMonthly = "price_gbp_monthly_test";
 
 const loadHouseholdContext = vi.fn();
+const queryActiveMembership = vi.fn();
 const loadSubscription = vi.fn();
 const saveSubscription = vi.fn();
 const createStripeClient = vi.fn();
@@ -17,6 +18,7 @@ const patchFromSubscription = vi.fn();
 
 vi.mock("@/lib/household", () => ({
   loadHouseholdContext: (...args: unknown[]) => loadHouseholdContext(...args),
+  queryActiveMembership: (...args: unknown[]) => queryActiveMembership(...args),
 }));
 
 vi.mock("@/lib/billing", async (importOriginal) => {
@@ -53,8 +55,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("STRIPE_PRICE_GBP_MONTHLY", priceMonthly);
   loadHouseholdContext.mockResolvedValue({
+    supabase: {},
     user: { id: userId, email: "owner@example.com" },
     household: { id: householdId, name: "Test", locale: "UK" },
+  });
+  queryActiveMembership.mockResolvedValue({
+    data: { household_id: householdId, role: "owner" },
+    error: null,
   });
   loadSubscription.mockResolvedValue(null);
   saveSubscription.mockResolvedValue({ error: null, applied: true });
