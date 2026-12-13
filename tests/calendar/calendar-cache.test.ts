@@ -11,6 +11,7 @@ import {
 import {
   mergeIntoCalendarCache,
   readCalendarCache,
+  resolveInitialCalendarPayload,
   writeCalendarCache,
 } from "@/lib/calendar-cache";
 import type { CalendarWindowPayload } from "@/lib/calendar-payload";
@@ -82,6 +83,34 @@ describe("parseCacheEnvelope freshness", () => {
         { nowMs: now, requireFresh: true }
       )
     ).toBeNull();
+  });
+});
+
+describe("resolveInitialCalendarPayload", () => {
+  it("always prefers the server payload over a fresh session mirror", () => {
+    const server = minimalPayload({
+      events: [],
+      fetchedAt: "2026-06-15T12:00:00.000Z",
+    });
+    writeCalendarCache(
+      HOUSEHOLD_ID,
+      minimalPayload({
+        events: [
+          {
+            id: "e-zombie",
+            title: "Zombie",
+            event_date: "2026-06-02",
+            event_type: "home",
+            person_id: null,
+            school_id: null,
+            notes: null,
+          },
+        ],
+        fetchedAt: "2026-06-15T13:00:00.000Z",
+      })
+    );
+    expect(readCalendarCache(HOUSEHOLD_ID)?.payload.events).toHaveLength(1);
+    expect(resolveInitialCalendarPayload(server)).toEqual(server);
   });
 });
 

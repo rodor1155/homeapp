@@ -30,7 +30,7 @@ import { buildCalendarItemsForMonth } from "@/lib/calendar-items";
 import type { CalendarWindowPayload } from "@/lib/calendar-payload";
 import {
   mergeIntoCalendarCache,
-  readCalendarCache,
+  resolveInitialCalendarPayload,
   writeCalendarCache,
 } from "@/lib/calendar-cache";
 import {
@@ -126,10 +126,9 @@ export default function CalendarApp({
   startAdding: boolean;
 }) {
   const router = useRouter();
-  const [payload, setPayload] = useState(() => {
-    const cached = readCalendarCache(householdId);
-    return cached?.payload ?? initialPayload;
-  });
+  const [payload, setPayload] = useState(() =>
+    resolveInitialCalendarPayload(initialPayload)
+  );
   const [viewMonth, setViewMonth] = useState(initialMonth);
   const [selectedDay, setSelectedDay] = useState(initialDay);
   const [refreshing, setRefreshing] = useState(false);
@@ -232,6 +231,10 @@ export default function CalendarApp({
   useEffect(() => {
     maybePrefetchEdges(viewMonth);
   }, [maybePrefetchEdges, viewMonth]);
+
+  useEffect(() => {
+    writeCalendarCache(householdId, initialPayload);
+  }, [householdId, initialPayload]);
 
   const raw = payload;
   const items = useMemo(
