@@ -6,6 +6,10 @@ const tables: string[] = [];
 
 function fakeClient() {
   return {
+    rpc: (name: string) =>
+      name === "person_ledger_balance"
+        ? Promise.resolve({ data: 0, error: null })
+        : Promise.resolve({ data: null, error: { message: "unknown" } }),
     from(table: string) {
       tables.push(table);
       const result = { data: [] as unknown[], error: null };
