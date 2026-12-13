@@ -13,6 +13,16 @@ import type { CalendarWindowPayload } from "@/lib/calendar-payload";
 import { calendarEventDate } from "@/lib/family";
 import { parseMonthKey } from "@/lib/calendar-month";
 
+/**
+ * Server-first hydration: always paint SSR data; session mirrors are for
+ * in-flight client prefetches and tab recovery after TTL, not ahead of the server.
+ */
+export function resolveInitialCalendarPayload(
+  serverPayload: CalendarWindowPayload
+): CalendarWindowPayload {
+  return serverPayload;
+}
+
 export function readCalendarCache(
   householdId: string,
   nowMs: number = Date.now()
