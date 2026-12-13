@@ -1,7 +1,8 @@
 import {
   CHECKOUT_ALREADY_SUBSCRIBED,
   createStripeClient,
-  findOpenCheckoutSessionForPrice,
+  checkoutCreateIdempotencyExtra,
+  findCheckoutSessionsForPrice,
   findPayingStripeSubscription,
   isStripeConfigured,
   isStripeRowEntitled,
@@ -120,7 +121,7 @@ export async function POST(request: Request) {
       return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
     }
 
-    const reusable = await findOpenCheckoutSessionForPrice(
+    const { open: reusable, latest } = await findCheckoutSessionsForPrice(
       stripe,
       customerId,
       price
@@ -155,7 +156,7 @@ export async function POST(request: Request) {
         idempotencyKey: stripeIdempotencyKey(
           "checkout",
           household.id,
-          `${price}-${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}`
+          checkoutCreateIdempotencyExtra(price, existing, latest?.id ?? null)
         ),
       }
     );
