@@ -159,6 +159,7 @@ export const DEMO_KID_VIEW: KidViewPayload = {
         decided_at: null,
         decision_note: null,
         approved_back_by: null,
+        calendar_event_id: null,
         created_at: "2026-09-26T12:00:00.000Z",
         household_people: null,
       },

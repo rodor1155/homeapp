@@ -211,6 +211,12 @@ export function RecentDecisionsList({
               {REQUEST_KIND_LABEL[row.kind]} · {statusLabel}
             </p>
             <p className="text-sm text-ink-soft">{row.summary}</p>
+            {row.status === "approved" &&
+            (row.kind === "lift" || row.kind === "go_out") ? (
+              <p className="text-sm text-ink-soft">
+                {formatRequestWhen(row, locale)}
+              </p>
+            ) : null}
             {decided ? (
               <p className="text-xs text-ink-faint">{decided}</p>
             ) : null}

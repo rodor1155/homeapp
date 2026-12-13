@@ -43,6 +43,7 @@ function sampleEnvelope(householdId: string) {
       calendars: [],
       sharedDates: [],
       timetableSlots: [],
+      askHomeByEventId: {},
       fetchedAt: "2026-01-01T00:00:00.000Z",
       window: { anchorYm: "2026-01", startYm: "2025-12", endYm: "2026-04" },
       loadFault: null,

@@ -21,6 +21,7 @@ import {
   loadSchools,
 } from "@/lib/family";
 import { loadPersonTimetableSlots } from "@/lib/timetable";
+import { loadAskHomeTimingByEventId } from "@/lib/ask-home";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export async function loadCalendarWindow(
@@ -41,6 +42,7 @@ export async function loadCalendarWindow(
     calendarsLoad,
     sharedDatesLoad,
     timetableLoad,
+    askHomeTimingLoad,
   ] = await Promise.all([
     loadHouseholdPeople(supabase, householdId),
     loadSchools(supabase, householdId),
@@ -49,6 +51,7 @@ export async function loadCalendarWindow(
     loadHouseholdCalendars(supabase, householdId),
     loadHouseholdCalendarEventsBetween(supabase, householdId, fromIso, toIso),
     loadPersonTimetableSlots(supabase, householdId),
+    loadAskHomeTimingByEventId(supabase, householdId),
   ]);
 
   const raw: CalendarRawPayload = {
@@ -59,6 +62,7 @@ export async function loadCalendarWindow(
     calendars: calendarsLoad.items,
     sharedDates: sharedDatesLoad.items,
     timetableSlots: timetableLoad.items,
+    askHomeByEventId: askHomeTimingLoad,
   };
 
   const loadFault = firstFault(

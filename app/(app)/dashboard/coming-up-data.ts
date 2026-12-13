@@ -32,6 +32,7 @@ import {
 } from "@/lib/family";
 import { loadHouseholdRoutines } from "@/lib/routines";
 import { loadPersonTimetableSlots } from "@/lib/timetable";
+import { loadAskHomeTimingByEventId } from "@/lib/ask-home";
 
 export type ComingUpData = {
   entries: ComingUpEntry[];
@@ -61,6 +62,7 @@ export async function loadComingUpData(
     sharedDatesLoad,
     timetableLoad,
     routinesLoad,
+    askHomeTimingLoad,
   ] = await Promise.all([
     loadHouseholdPeople(supabase, householdId),
     loadHouseholdEvents(supabase, householdId),
@@ -70,12 +72,19 @@ export async function loadComingUpData(
     loadHouseholdCalendarEvents(supabase, householdId),
     loadPersonTimetableSlots(supabase, householdId),
     loadHouseholdRoutines(supabase, householdId),
+    loadAskHomeTimingByEventId(supabase, householdId),
   ]);
 
   const people = peopleLoad.items;
   const entries = mergeComingUp(
     birthdayEntries(people, now, horizon ?? BIRTHDAY_HORIZON_DAYS),
-    eventEntries(eventsLoad.items, people, now),
+    eventEntries(
+      eventsLoad.items,
+      people,
+      now,
+      askHomeTimingLoad,
+      locale
+    ),
     schoolEntries(
       schoolDatesLoad.items,
       schoolsLoad.items,

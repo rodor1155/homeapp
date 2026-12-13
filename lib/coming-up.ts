@@ -16,6 +16,11 @@ import {
   householdChildYears,
 } from "@/lib/school-year-match";
 import type { Tone } from "@/lib/tones";
+import {
+  formatAskHomeTimingNote,
+  type AskHomeEventTiming,
+} from "@/lib/ask-home-calendar-link";
+import type { Locale } from "@/lib/household";
 import type { HouseholdRoutine } from "@/lib/routines";
 import { routineComingUpEntries } from "@/lib/routines";
 import type { PersonTimetableSlot } from "@/lib/timetable";
@@ -171,7 +176,9 @@ export function birthdayEntries(
 export function eventEntries(
   events: readonly HouseholdEvent[],
   people: readonly HouseholdPerson[] = [],
-  now: Date = new Date()
+  now: Date = new Date(),
+  askHomeByEventId: Readonly<Record<string, AskHomeEventTiming>> = {},
+  locale: Locale = "UK"
 ): ComingUpEntry[] {
   const nameById = new Map(people.map((person) => [person.id, person.name]));
   const entries: ComingUpEntry[] = [];
@@ -181,15 +188,26 @@ export function eventEntries(
     if (daysAway === null || daysAway < 0) continue;
 
     const who = event.person_id ? nameById.get(event.person_id) : null;
+    const timing = askHomeByEventId[event.id];
+    const meta = [EVENT_TYPE_LABEL[event.event_type], who]
+      .filter(Boolean)
+      .join(" · ");
+    const note = timing
+      ? `${meta} · ${formatAskHomeTimingNote(timing, locale)}`
+      : meta;
     entries.push({
       key: `event-${event.id}`,
       kind: "event",
       title: event.title,
-      note: [EVENT_TYPE_LABEL[event.event_type], who].filter(Boolean).join(" · "),
+      note,
       date: event.event_date,
       daysAway,
       personId: event.person_id,
       recordId: event.id,
+      allDay: timing ? false : true,
+      startsAt: timing?.startsAt,
+      endsAt: timing?.backBy ?? null,
+      location: timing?.whereTo ?? null,
     });
   }
 

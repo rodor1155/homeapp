@@ -29,6 +29,7 @@ function minimalPayload(
     calendars: [],
     sharedDates: [],
     timetableSlots: [],
+    askHomeByEventId: {},
     fetchedAt: "2026-06-15T12:00:00.000Z",
     window: {
       anchorYm: "2026-06",
