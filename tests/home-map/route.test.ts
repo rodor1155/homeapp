@@ -25,7 +25,9 @@ const h = vi.hoisted(() => ({
     latitude: HOME_LAT,
     longitude: HOME_LNG,
   })),
-  consumeStitch: vi.fn<(userId: string | null) => Promise<"ok">>(async () => "ok"),
+  consumeStitch: vi.fn<
+    (userId: string | null) => Promise<"ok" | "user_limit" | "global_limit">
+  >(async () => "ok"),
   stitchCacheGet: vi.fn(() => undefined as Buffer | undefined),
   coalesce: vi.fn<(key: string, stitch: () => Promise<Buffer>) => Promise<Buffer>>(
     async () => Buffer.from("fake-png-bytes")
@@ -155,6 +157,13 @@ describe("GET /api/home-map", () => {
     const res = await get({ lat: roundCoord(HOME_LAT), lng: roundCoord(HOME_LNG) });
     expect(res.status).toBe(200);
     expect(h.consumeStitch).not.toHaveBeenCalled();
+    expect(h.coalesce).not.toHaveBeenCalled();
+  });
+
+  it("returns 429 when the daily stitch cap is exhausted", async () => {
+    h.consumeStitch.mockResolvedValue("user_limit");
+    const res = await get({ lat: roundCoord(HOME_LAT), lng: roundCoord(HOME_LNG) });
+    expect(res.status).toBe(429);
     expect(h.coalesce).not.toHaveBeenCalled();
   });
 });
