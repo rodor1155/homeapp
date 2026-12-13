@@ -3,6 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase-admin";
 import {
   apnsReasonIndicatesBadToken,
+  apnsReasonIndicatesEnvironmentMismatch,
   deliverApns,
   getApnsJwt,
   type ApnsHost,
@@ -17,15 +18,38 @@ export type PushPayload = {
   data?: Record<string, string>;
 };
 
+export type SendPushOptions = {
+  collapseId?: string;
+  expirationEpochSeconds?: number;
+  priority?: string;
+};
+
 export type SendPushResult =
   | { sent: number; skipped?: undefined }
   | { sent: number; skipped: string };
 
-// TODO(ask-home): call sendPushToUser when a household Ask Home request is created or approved.
+/** Lock-screen-safe copy for Ask Home — no child names, locations, or back-by times. */
+export function buildAskHomePushPayload(
+  kind: "new_request" | "decision"
+): PushPayload {
+  if (kind === "new_request") {
+    return {
+      title: "Hearth",
+      body: "You have a new request to review.",
+    };
+  }
+  return {
+    title: "Hearth",
+    body: "A request has been updated.",
+  };
+}
+
+// TODO(ask-home): call sendPushToUser(buildAskHomePushPayload(...)) when a household Ask Home request is created or approved.
 
 export async function sendPushToUser(
   userId: string,
-  message: PushPayload
+  message: PushPayload,
+  options?: SendPushOptions
 ): Promise<SendPushResult> {
   if (!isPushEnabled()) {
     return { sent: 0, skipped: "push_disabled" };
@@ -79,6 +103,9 @@ export async function sendPushToUser(
           jwt,
           bundleId: creds.bundleId,
           payload: apsPayload,
+          collapseId: options?.collapseId,
+          expirationEpochSeconds: options?.expirationEpochSeconds,
+          priority: options?.priority,
         });
 
         if (result.status >= 200 && result.status < 300) {
@@ -86,7 +113,13 @@ export async function sendPushToUser(
           continue;
         }
 
-        if (apnsReasonIndicatesBadToken(result.status, result.body)) {
+        if (apnsReasonIndicatesEnvironmentMismatch(result.status, result.body)) {
+          console.warn(
+            "[push] APNs environment mismatch for device",
+            device.id,
+            device.environment
+          );
+        } else if (apnsReasonIndicatesBadToken(result.status, result.body)) {
           await admin
             .from("push_devices")
             .update({ revoked_at: new Date().toISOString() })
