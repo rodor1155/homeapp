@@ -9,7 +9,8 @@ function source(path: string): string {
   return readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8")
     // JSX wraps long copy over several lines; compare it as running text.
     .replace(/\s+/g, " ")
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"');
 }
 
 describe("Add to the house sheet copy", () => {
@@ -40,6 +41,61 @@ describe("privacy policy third parties", () => {
 
   it("names postcodes.io, which the home map and address fallback call", () => {
     expect(page).toContain("<strong>postcodes.io</strong> — receives your home's postcode");
+  });
+
+  it("names OpenStreetMap for Home map tiles", () => {
+    expect(page).toContain("<strong>OpenStreetMap</strong>");
+  });
+});
+
+describe("privacy policy feature disclosures (Muse H11)", () => {
+  const page = source("app/privacy/page.tsx");
+
+  it("shows the current last-updated date", () => {
+    expect(page).toContain('const LAST_UPDATED = "13 December 2026"');
+  });
+
+  it("describes Vercel Web Analytics and URL redaction", () => {
+    expect(page).toMatch(/Vercel Web Analytics/i);
+    expect(page).toMatch(/redact secret URL/i);
+    expect(page).toMatch(/no advertising or third-party tracking cookies/i);
+  });
+
+  it("does not claim we run no analytics tooling while Vercel Analytics is mounted", () => {
+    expect(page).not.toMatch(/do not currently run separate crash or analytics tooling/i);
+    const layout = source("app/layout.tsx");
+    expect(layout).toContain("HearthAnalytics");
+  });
+
+  it("covers sign-in methods including Sign in with Apple", () => {
+    expect(page).toMatch(/magic link/i);
+    expect(page).toMatch(/Continue with Google/i);
+    expect(page).toMatch(/Sign in with Apple/i);
+  });
+
+  it("covers Ask Home, ledger, house facts, and teen role", () => {
+    expect(page).toMatch(/Ask Home/i);
+    expect(page).toMatch(/IOU ledger/i);
+    expect(page).toMatch(/house facts/i);
+    expect(page).toMatch(/teen/i);
+  });
+
+  it("covers push notifications and APNs device tokens", () => {
+    expect(page).toMatch(/APNs/i);
+    expect(page).toMatch(/device token/i);
+    expect(page).toMatch(/Push Notification/i);
+  });
+
+  it("covers kid-view links and on-device documents", () => {
+    expect(page).toMatch(/Kid view links/i);
+    expect(page).toMatch(/not uploaded to Rodor's servers/i);
+  });
+
+  it("covers household life features stored on Rodor servers", () => {
+    expect(page).toMatch(/Guest pack/i);
+    expect(page).toMatch(/who's where/i);
+    expect(page).toMatch(/meal plans/i);
+    expect(page).toMatch(/routines/i);
   });
 });
 
