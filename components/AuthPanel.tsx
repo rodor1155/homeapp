@@ -219,6 +219,10 @@ export default function AuthPanel({
           Privacy policy
         </Link>
         <span className="mx-2">·</span>
+        <Link href="/terms" className="text-action text-xs">
+          Terms
+        </Link>
+        <span className="mx-2">·</span>
         <Link href="/account-deletion" className="text-action text-xs">
           Delete your account
         </Link>

@@ -220,32 +220,42 @@ export default function PlanPanel({
       ) : null}
       {error ? <p className="text-sm mark-fault">{error}</p> : null}
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          disabled={pending !== null}
-          onClick={() =>
-            open("monthly", "/api/stripe/checkout", { interval: "monthly" })
-          }
-        >
-          {pending === "monthly" ? "Opening…" : prices.monthly}
-        </Button>
-        <Button
-          type="button"
-          variant="quiet"
-          disabled={pending !== null}
-          onClick={() =>
-            open("yearly", "/api/stripe/checkout", { interval: "yearly" })
-          }
-        >
-          {pending === "yearly" ? "Opening…" : prices.yearly}
-        </Button>
-      </div>
-      <p className="text-xs text-ink-faint">
-        The yearly plan starts with a {YEARLY_TRIAL_DAYS}-day free trial the
-        first time you subscribe. Cancel any time from this page. No refunds needed — the plan simply
-        stops at the end of the period.
-      </p>
+      {canManageStripeBilling ? (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              disabled={pending !== null}
+              onClick={() =>
+                open("monthly", "/api/stripe/checkout", { interval: "monthly" })
+              }
+            >
+              {pending === "monthly" ? "Opening…" : prices.monthly}
+            </Button>
+            <Button
+              type="button"
+              variant="quiet"
+              disabled={pending !== null}
+              onClick={() =>
+                open("yearly", "/api/stripe/checkout", { interval: "yearly" })
+              }
+            >
+              {pending === "yearly" ? "Opening…" : prices.yearly}
+            </Button>
+          </div>
+          <p className="text-xs text-ink-faint">
+            The yearly plan starts with a {YEARLY_TRIAL_DAYS}-day free trial the
+            first time you subscribe. Cancel any time from this page. No refunds
+            needed — the plan simply stops at the end of the period.
+          </p>
+        </>
+      ) : (
+        <p className="text-xs text-ink-faint">
+          Only the household owner can start or change a web subscription on this
+          household. Ask them to open Settings → Plan on their account, or
+          subscribe in the Hearth Home iPhone app.
+        </p>
+      )}
     </div>
   );
 }

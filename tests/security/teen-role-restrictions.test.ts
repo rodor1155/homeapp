@@ -199,7 +199,7 @@ beforeEach(() => {
   loadSubscription.mockResolvedValue(null);
 });
 
-describe("POST /api/stripe/checkout teen role gate", () => {
+describe("POST /api/stripe/checkout owner role gate", () => {
   it("returns 403 for teen membership", async () => {
     queryActiveMembership.mockResolvedValue({
       data: { household_id: householdId, role: "teen" },
@@ -209,31 +209,42 @@ describe("POST /api/stripe/checkout teen role gate", () => {
     const response = await postCheckout();
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({
-      error: "Only adults can start checkout for this household.",
+      error: "Only the household owner can manage billing.",
     });
     expect(createStripeClient).not.toHaveBeenCalled();
   });
 
-  it.each(["owner", "member"] as const)(
-    "allows checkout for %s role",
-    async (role) => {
-      queryActiveMembership.mockResolvedValue({
-        data: { household_id: householdId, role },
-        error: null,
-      });
-      const checkoutSessionsCreate = vi
-        .fn()
-        .mockResolvedValue({ url: "https://checkout.stripe.com/ok" });
-      createStripeClient.mockReturnValue({
-        customers: {
-          create: vi.fn().mockResolvedValue({ id: "cus_adult" }),
-        },
-        checkout: { sessions: { create: checkoutSessionsCreate } },
-      });
+  it("returns 403 for member (non-owner) membership", async () => {
+    queryActiveMembership.mockResolvedValue({
+      data: { household_id: householdId, role: "member" },
+      error: null,
+    });
 
-      const response = await postCheckout();
-      expect(response.status).toBe(200);
-      expect(checkoutSessionsCreate).toHaveBeenCalled();
-    }
-  );
+    const response = await postCheckout();
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: "Only the household owner can manage billing.",
+    });
+    expect(createStripeClient).not.toHaveBeenCalled();
+  });
+
+  it("allows checkout for the household owner", async () => {
+    queryActiveMembership.mockResolvedValue({
+      data: { household_id: householdId, role: "owner" },
+      error: null,
+    });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/ok" });
+    createStripeClient.mockReturnValue({
+      customers: {
+        create: vi.fn().mockResolvedValue({ id: "cus_adult" }),
+      },
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalled();
+  });
 });

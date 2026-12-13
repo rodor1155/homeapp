@@ -73,6 +73,34 @@ beforeEach(() => {
   });
 });
 
+describe("POST /api/stripe/checkout owner gate", () => {
+  it("refuses non-owners before starting Stripe checkout", async () => {
+    queryActiveMembership.mockResolvedValue({
+      data: { household_id: householdId, role: "member" },
+      error: null,
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(403);
+    const body = await response.json();
+    expect(body).toEqual({
+      error: "Only the household owner can manage billing.",
+    });
+    expect(createStripeClient).not.toHaveBeenCalled();
+  });
+
+  it("refuses teens before starting Stripe checkout", async () => {
+    queryActiveMembership.mockResolvedValue({
+      data: { household_id: householdId, role: "teen" },
+      error: null,
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(403);
+    expect(createStripeClient).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/stripe/checkout idempotency", () => {
   it("refuses checkout when the household row is already paid", async () => {
     loadSubscription.mockResolvedValue({

@@ -120,6 +120,10 @@ export default function AccountDeletionPage() {
             Privacy policy
           </Link>
           <span className="mx-2">·</span>
+          <Link href="/terms" className="text-action">
+            Terms
+          </Link>
+          <span className="mx-2">·</span>
           <Link href="/sign-in" className="text-action">
             Sign in
           </Link>
