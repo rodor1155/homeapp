@@ -18,16 +18,57 @@ const h = vi.hoisted(() => {
     getUser: vi.fn(),
     membership: { value: { household_id: "household-1" } as unknown },
     makeAdminTable: () => ({
-      select: () => ({
-        eq: () => ({
-          is: async () => ({
-            data: [...h.devices.values()]
-              .filter((d) => !d.revoked_at)
-              .map(({ id, token, environment }) => ({ id, token, environment })),
-            error: null,
-          }),
-        }),
-      }),
+      select: (cols?: string, opts?: { count?: string; head?: boolean }) => {
+        const filters: Record<string, unknown> = {};
+        const builder = {
+          eq(col: string, val: unknown) {
+            filters[col] = val;
+            return builder;
+          },
+          is(col: string, val: unknown) {
+            filters[`${col}__is`] = val;
+            return builder;
+          },
+          maybeSingle: async () => {
+            const token = filters.token as string | undefined;
+            if (!token) return { data: null, error: null };
+            const row = h.devices.get(token);
+            if (!row) return { data: null, error: null };
+            return {
+              data: { user_id: row.user_id, revoked_at: row.revoked_at },
+              error: null,
+            };
+          },
+          then(
+            onFulfilled: (value: { data?: unknown; count?: number; error: null }) => unknown,
+            onRejected?: (reason: unknown) => unknown
+          ) {
+            try {
+              if (opts?.count === "exact" && opts?.head) {
+                const userId = filters.user_id as string;
+                const count = [...h.devices.values()].filter(
+                  (d) => d.user_id === userId && d.revoked_at === null
+                ).length;
+                return Promise.resolve(onFulfilled({ count, error: null }));
+              }
+
+              const userId = filters.user_id as string | undefined;
+              const revokedIsNull = filters.revoked_at__is === null;
+              const data = [...h.devices.values()]
+                .filter((d) => {
+                  if (userId && d.user_id !== userId) return false;
+                  if (revokedIsNull && d.revoked_at !== null) return false;
+                  return true;
+                })
+                .map(({ id, token, environment }) => ({ id, token, environment }));
+              return Promise.resolve(onFulfilled({ data, error: null }));
+            } catch (e) {
+              return Promise.reject(onRejected?.(e) ?? e);
+            }
+          },
+        };
+        return builder;
+      },
       upsert: async (row: Record<string, unknown>) => {
         h.upsertCalls += 1;
         const token = String(row.token);
@@ -48,10 +89,9 @@ const h = vi.hoisted(() => {
     adminFrom: vi.fn(),
     userFrom: vi.fn(() => ({
       delete: () => ({
-        eq: function chain() { return this; },
-        async then() {
-          return { error: null };
-        },
+        eq: () => ({
+          eq: async () => ({ error: null }),
+        }),
       }),
     })),
   };
@@ -240,5 +280,168 @@ describe("POST /api/push/register", () => {
       })
     );
     expect(response.status).toBe(401);
+  });
+});
+
+describe("registerPushDevice", () => {
+  const OTHER_TOKEN = "b".repeat(64);
+
+  beforeEach(() => {
+    h.devices.clear();
+    h.upsertCalls = 0;
+    h.adminFrom.mockImplementation(() => h.makeAdminTable());
+    h.membership.value = { household_id: "household-9" };
+  });
+
+  it("rejects cross-user hijack of an active token with 409", async () => {
+    h.devices.set(VALID_TOKEN, {
+      id: "dev-other",
+      token: VALID_TOKEN,
+      environment: "production",
+      user_id: "user-victim",
+      revoked_at: null,
+    });
+
+    const { registerPushDevice } = await import("@/lib/push/register");
+    const supabase = { from: h.userFrom } as never;
+    const result = await registerPushDevice(supabase, "user-attacker", {
+      token: VALID_TOKEN,
+      environment: "sandbox",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: "This device token is already registered to another account.",
+      status: 409,
+    });
+    expect(h.upsertCalls).toBe(0);
+    expect(h.devices.get(VALID_TOKEN)?.user_id).toBe("user-victim");
+  });
+
+  it("allows same-user re-registration and updates the row", async () => {
+    h.devices.set(VALID_TOKEN, {
+      id: "dev-1",
+      token: VALID_TOKEN,
+      environment: "production",
+      user_id: "user-42",
+      revoked_at: null,
+    });
+
+    const { registerPushDevice } = await import("@/lib/push/register");
+    const supabase = { from: h.userFrom } as never;
+    const result = await registerPushDevice(supabase, "user-42", {
+      token: VALID_TOKEN,
+      environment: "sandbox",
+      appVersion: "2.0.0",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(h.upsertCalls).toBe(1);
+    const stored = h.devices.get(VALID_TOKEN);
+    expect(stored?.user_id).toBe("user-42");
+    expect(stored?.environment).toBe("sandbox");
+  });
+
+  it("enforces the per-user active device cap for new tokens", async () => {
+    const { MAX_ACTIVE_PUSH_DEVICES_PER_USER, registerPushDevice } =
+      await import("@/lib/push/register");
+
+    for (let i = 0; i < MAX_ACTIVE_PUSH_DEVICES_PER_USER; i++) {
+      const token = String(i).padStart(64, "c");
+      h.devices.set(token, {
+        id: `dev-${i}`,
+        token,
+        environment: "sandbox",
+        user_id: "user-42",
+        revoked_at: null,
+      });
+    }
+
+    const supabase = { from: h.userFrom } as never;
+    const result = await registerPushDevice(supabase, "user-42", {
+      token: OTHER_TOKEN,
+      environment: "sandbox",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(429);
+      expect(result.error).toContain(String(MAX_ACTIVE_PUSH_DEVICES_PER_USER));
+    }
+    expect(h.upsertCalls).toBe(0);
+  });
+});
+
+describe("DELETE /api/push/register", () => {
+  beforeEach(() => {
+    h.devices.clear();
+    h.upsertCalls = 0;
+    h.adminFrom.mockImplementation(() => h.makeAdminTable());
+    h.getUser.mockResolvedValue({ data: { user: { id: "user-42" } } });
+  });
+
+  it("rejects tokens passed in the query string", async () => {
+    const { DELETE } = await import("@/app/api/push/register/route");
+    const response = await DELETE(
+      new Request(
+        `https://homeapp.test/api/push/register?token=${VALID_TOKEN}`,
+        { method: "DELETE" }
+      )
+    );
+    expect(response.status).toBe(400);
+    const json = (await response.json()) as { error: string };
+    expect(json.error).toMatch(/body/i);
+  });
+
+  it("accepts tokens in the JSON body", async () => {
+    const { DELETE } = await import("@/app/api/push/register/route");
+    const response = await DELETE(
+      new Request("https://homeapp.test/api/push/register", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: VALID_TOKEN }),
+      })
+    );
+    expect(response.status).toBe(200);
+  });
+});
+
+describe("POST /api/push/register rate limit", () => {
+  beforeEach(() => {
+    h.devices.clear();
+    h.upsertCalls = 0;
+    h.adminFrom.mockImplementation(() => h.makeAdminTable());
+    h.getUser.mockResolvedValue({ data: { user: { id: "user-rate" } } });
+    h.membership.value = { household_id: "household-9" };
+  });
+
+  it("returns 429 after excessive registrations in the same window", async () => {
+    vi.resetModules();
+    const { takeToken } = await import("@/lib/rate-limit");
+    const userId = "user-rate";
+    for (let i = 0; i < 20; i++) {
+      expect(
+        takeToken(`push-register:user:${userId}`, {
+          limit: 20,
+          windowMs: 60 * 60 * 1000,
+        })
+      ).toBe(true);
+    }
+    expect(
+      takeToken(`push-register:user:${userId}`, {
+        limit: 20,
+        windowMs: 60 * 60 * 1000,
+      })
+    ).toBe(false);
+
+    const { POST } = await import("@/app/api/push/register/route");
+    const response = await POST(
+      new Request("https://homeapp.test/api/push/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: VALID_TOKEN, environment: "sandbox" }),
+      })
+    );
+    expect(response.status).toBe(429);
   });
 });
