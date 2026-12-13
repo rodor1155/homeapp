@@ -4,7 +4,8 @@
  * Logic mirrored here so Node can run without the TS path-alias resolver.
  */
 
-const CALENDAR_CACHE_VERSION = 1;
+const CALENDAR_CACHE_VERSION = 2;
+const CALENDAR_SESSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const CALENDAR_MONTHS_BEFORE = 1;
 const CALENDAR_MONTHS_AFTER = 3;
 
@@ -100,12 +101,24 @@ function buildCacheEnvelope(householdId, anchorYm, payload, fetchedAt = new Date
   return { version: CALENDAR_CACHE_VERSION, householdId, fetchedAt, anchorYm, payload };
 }
 
-function parseCacheEnvelope(raw) {
+function isCalendarCacheEnvelopeFresh(envelope, nowMs = Date.now()) {
+  const fetched = Date.parse(envelope.fetchedAt);
+  if (Number.isNaN(fetched)) return false;
+  return nowMs - fetched <= CALENDAR_SESSION_CACHE_TTL_MS;
+}
+
+function parseCacheEnvelope(raw, options = {}) {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
     if (parsed.version !== CALENDAR_CACHE_VERSION) return null;
     if (!parsed.householdId || !parsed.anchorYm || !parsed.payload) return null;
+    if (
+      options.requireFresh &&
+      !isCalendarCacheEnvelopeFresh(parsed, options.nowMs ?? Date.now())
+    ) {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
@@ -119,16 +132,26 @@ function dedupeById(a, b) {
   return [...map.values()];
 }
 
-function mergeCalendarRawPayload(base, incoming) {
+function calendarEventDate(startsAt) {
+  return startsAt.slice(0, 10);
+}
+
+function isDatedRowInIsoRange(startsAt, from, to) {
+  const day = calendarEventDate(startsAt);
+  return day != null && day >= from && day <= to;
+}
+
+function mergeCalendarRawPayload(base, incoming, bounds) {
+  const keepOutsideIncomingWindow = (rows, fresh) => {
+    const kept = rows.filter(
+      (row) => !isDatedRowInIsoRange(row.starts_at, bounds.from, bounds.to)
+    );
+    return dedupeById(kept, fresh);
+  };
   return {
-    ...base,
-    people: dedupeById(base.people, incoming.people),
-    schools: dedupeById(base.schools, incoming.schools),
-    events: dedupeById(base.events, incoming.events),
-    schoolDates: dedupeById(base.schoolDates, incoming.schoolDates),
-    calendars: dedupeById(base.calendars, incoming.calendars),
-    sharedDates: dedupeById(base.sharedDates, incoming.sharedDates),
-    timetableSlots: dedupeById(base.timetableSlots, incoming.timetableSlots),
+    ...incoming,
+    schoolDates: keepOutsideIncomingWindow(base.schoolDates, incoming.schoolDates),
+    sharedDates: keepOutsideIncomingWindow(base.sharedDates, incoming.sharedDates),
   };
 }
 
@@ -192,24 +215,37 @@ const merged = mergeCalendarRawPayload(
   {
     people: [{ id: "p1", name: "A" }],
     schools: [],
-    events: [{ id: "e1" }],
+    events: [{ id: "e-deleted", title: "gone" }],
     schoolDates: [],
     calendars: [],
     sharedDates: [],
     timetableSlots: [],
+    window: { startYm: "2026-05", endYm: "2026-09" },
   },
   {
     people: [{ id: "p2", name: "B" }],
     schools: [],
-    events: [{ id: "e1", title: "updated" }],
+    events: [],
     schoolDates: [],
     calendars: [],
     sharedDates: [],
     timetableSlots: [],
-  }
+    window: { startYm: "2026-05", endYm: "2026-09" },
+  },
+  { from: "2026-05-01", to: "2026-09-30" }
 );
-assert(merged.people.length === 2, "merge dedupes people by id");
-assert(merged.events[0].title === "updated", "merge overwrites same id");
+assert(merged.people.length === 1 && merged.people[0].id === "p2", "merge takes latest people list");
+assert(merged.events.length === 0, "merge does not resurrect deleted events");
+
+const now = Date.parse("2026-06-15T12:00:00.000Z");
+const stale = buildCacheEnvelope("hh-1", "2026-06", { ok: true }, "2020-01-01T00:00:00.000Z");
+assert(
+  parseCacheEnvelope(JSON.stringify(stale), {
+    nowMs: now,
+    requireFresh: true,
+  }) === null,
+  "reject stale cache envelope"
+);
 
 console.log(`calendar-window: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -3,20 +3,32 @@
 import {
   buildCacheEnvelope,
   calendarCacheStorageKey,
+  calendarWindowForAnchor,
   mergeCalendarRawPayload,
   parseCacheEnvelope,
+  windowIsoBounds,
   type CalendarCacheEnvelope,
 } from "@/lib/calendar-window";
 import type { CalendarWindowPayload } from "@/lib/calendar-payload";
+import { calendarEventDate } from "@/lib/family";
+import { parseMonthKey } from "@/lib/calendar-month";
 
 export function readCalendarCache(
-  householdId: string
+  householdId: string,
+  nowMs: number = Date.now()
 ): CalendarCacheEnvelope<CalendarWindowPayload> | null {
   if (typeof window === "undefined") return null;
+  const key = calendarCacheStorageKey(householdId);
   try {
-    return parseCacheEnvelope<CalendarWindowPayload>(
-      sessionStorage.getItem(calendarCacheStorageKey(householdId))
-    );
+    const raw = sessionStorage.getItem(key);
+    const envelope = parseCacheEnvelope<CalendarWindowPayload>(raw, {
+      nowMs,
+      requireFresh: true,
+    });
+    if (!envelope && raw) {
+      sessionStorage.removeItem(key);
+    }
+    return envelope;
   } catch {
     return null;
   }
@@ -51,9 +63,23 @@ export function mergeIntoCalendarCache(
     writeCalendarCache(householdId, incoming);
     return incoming;
   }
+  if (cached.anchorYm === incoming.window.anchorYm) {
+    writeCalendarCache(householdId, incoming);
+    return incoming;
+  }
+
+  const incomingWindow = calendarWindowForAnchor(
+    parseMonthKey(incoming.window.anchorYm)
+  );
+  const bounds = windowIsoBounds(incomingWindow);
+
   const merged: CalendarWindowPayload = {
-    ...incoming,
-    ...mergeCalendarRawPayload(cached.payload, incoming),
+    ...mergeCalendarRawPayload(
+      cached.payload,
+      incoming,
+      bounds,
+      calendarEventDate
+    ),
     fetchedAt: incoming.fetchedAt,
     window: incoming.window,
     loadFault: incoming.loadFault ?? cached.payload.loadFault,

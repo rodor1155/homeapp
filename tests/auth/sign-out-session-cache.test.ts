@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { calendarCacheStorageKey } from "@/lib/calendar-window";
+import {
+  CALENDAR_CACHE_VERSION,
+  calendarCacheStorageKey,
+  calendarFeedSessionStorageKeyPrefix,
+} from "@/lib/calendar-window";
 import {
   clearCalendarSessionCache,
   isCalendarSessionStorageKey,
@@ -22,7 +26,7 @@ const OTHER_KEYS = {
 
 function sampleEnvelope(householdId: string) {
   return JSON.stringify({
-    version: 1,
+    version: CALENDAR_CACHE_VERSION,
     householdId,
     fetchedAt: "2026-01-01T00:00:00.000Z",
     anchorYm: "2026-01",
@@ -58,7 +62,9 @@ describe("isCalendarSessionStorageKey", () => {
       true
     );
     expect(
-      isCalendarSessionStorageKey("hearth-calendar-feed-v1-link-draft")
+      isCalendarSessionStorageKey(
+        `${calendarFeedSessionStorageKeyPrefix()}link-draft`
+      )
     ).toBe(true);
     expect(isCalendarSessionStorageKey(OTHER_KEYS.appstore)).toBe(false);
     expect(isCalendarSessionStorageKey(OTHER_KEYS.nativeOauth)).toBe(false);
@@ -70,7 +76,7 @@ describe("clearCalendarSessionCache", () => {
     sessionStorage.setItem(calendarCacheStorageKey(HOUSEHOLD_A), sampleEnvelope(HOUSEHOLD_A));
     sessionStorage.setItem(calendarCacheStorageKey(HOUSEHOLD_B), sampleEnvelope(HOUSEHOLD_B));
     sessionStorage.setItem(
-      "hearth-calendar-feed-v1-family-google",
+      `${calendarFeedSessionStorageKeyPrefix()}family-google`,
       "https://calendar.google.com/ical/secret/basic.ics"
     );
     sessionStorage.setItem(OTHER_KEYS.appstore, "synced-print");
@@ -81,7 +87,11 @@ describe("clearCalendarSessionCache", () => {
 
     expect(sessionStorage.getItem(calendarCacheStorageKey(HOUSEHOLD_A))).toBeNull();
     expect(sessionStorage.getItem(calendarCacheStorageKey(HOUSEHOLD_B))).toBeNull();
-    expect(sessionStorage.getItem("hearth-calendar-feed-v1-family-google")).toBeNull();
+    expect(
+      sessionStorage.getItem(
+        `${calendarFeedSessionStorageKeyPrefix()}family-google`
+      )
+    ).toBeNull();
     expect(sessionStorage.getItem(OTHER_KEYS.appstore)).toBe("synced-print");
     expect(sessionStorage.getItem(OTHER_KEYS.nativeOauth)).toBe("1");
     expect(localStorage.getItem(OTHER_KEYS.viewMode)).toBe("child");
