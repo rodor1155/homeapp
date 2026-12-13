@@ -15,7 +15,11 @@ function fakeClient() {
       const result = { data: [] as unknown[], error: null };
       const row =
         table === "person_kid_links"
-          ? { person_id: "p1", household_id: "h1" }
+          ? {
+              person_id: "p1",
+              household_id: "h1",
+              expires_at: "2099-01-01T00:00:00.000Z",
+            }
           : table === "household_people"
             ? {
                 id: "p1",
@@ -48,6 +52,12 @@ function fakeClient() {
       ]) {
         chain[m] = () => chain;
       }
+      chain.update = () => ({
+        eq: () => ({
+          then: (fn: (r: { error: null }) => unknown) =>
+            Promise.resolve(fn({ error: null })),
+        }),
+      });
       chain.maybeSingle = () => Promise.resolve({ data: row, error: null });
       chain.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) =>
         Promise.resolve(

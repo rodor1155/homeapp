@@ -9,14 +9,21 @@ import {
 } from "@/app/actions/kid-links";
 import CopyButton from "@/components/CopyButton";
 import { Button } from "@/components/ui";
+import { formatDate } from "@/lib/dates";
 import { isCapacitorNative } from "@/lib/is-capacitor-native";
 import { publicAppOrigin } from "@/lib/public-app-origin";
+import type { Locale } from "@/lib/household";
 import { Share2 } from "lucide-react";
+
+export type KidViewLinkSummary = {
+  expiresAt: string | null;
+};
 
 type Props = {
   personId: string;
   personName: string;
-  token: string | null;
+  linkSummary: KidViewLinkSummary | null;
+  locale: Locale;
   /** When false, omits the top divider used inside the person edit sheet. */
   embedded?: boolean;
   /** Dev preview only — renders Share when navigator.share is absent. */
@@ -25,6 +32,11 @@ type Props = {
 
 function kidViewUrl(token: string): string {
   return `${publicAppOrigin()}/kid/${token}`;
+}
+
+function linkIsExpired(expiresAt: string | null, now = new Date()): boolean {
+  if (!expiresAt) return false;
+  return new Date(expiresAt) <= now;
 }
 
 async function openExternal(url: string) {
@@ -39,7 +51,8 @@ async function openExternal(url: string) {
 export default function KidViewLinkPanel({
   personId,
   personName,
-  token,
+  linkSummary,
+  locale,
   embedded = true,
   forceShareAvailable = false,
 }: Props) {
@@ -47,8 +60,11 @@ export default function KidViewLinkPanel({
   const [pending, startTransition] = useTransition();
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [revealedToken, setRevealedToken] = useState<string | null>(null);
 
-  const url = token ? kidViewUrl(token) : null;
+  const hasLink = linkSummary !== null;
+  const expired = hasLink && linkIsExpired(linkSummary.expiresAt);
+  const url = revealedToken ? kidViewUrl(revealedToken) : null;
   const canShare =
     forceShareAvailable ||
     (typeof navigator !== "undefined" && typeof navigator.share === "function");
@@ -62,6 +78,9 @@ export default function KidViewLinkPanel({
         if (result?.ok) {
           setConfirmRegenerate(false);
           setConfirmRevoke(false);
+          if (result.token) {
+            setRevealedToken(result.token);
+          }
         }
       });
     },
@@ -81,6 +100,11 @@ export default function KidViewLinkPanel({
     }
   }, [personName, url]);
 
+  const expiryLabel =
+    linkSummary?.expiresAt != null
+      ? formatDate(linkSummary.expiresAt, locale)
+      : null;
+
   return (
     <div
       className={
@@ -93,11 +117,11 @@ export default function KidViewLinkPanel({
         <p className="text-sm font-medium text-ink">Kid view link</p>
         <p className="mt-1 text-sm leading-relaxed text-ink-soft">
           Anyone with this link can see {personName}&apos;s schedule. No account
-          needed.
+          needed. Links expire after 90 days — regenerate to share again.
         </p>
       </div>
 
-      {!token ? (
+      {!hasLink ? (
         <Button
           type="button"
           disabled={pending}
@@ -106,38 +130,64 @@ export default function KidViewLinkPanel({
         >
           {pending ? "Creating…" : "Create link"}
         </Button>
-      ) : url ? (
+      ) : (
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input
-              type="text"
-              readOnly
-              value={url}
-              aria-label="Kid view link"
-              className="field-input min-h-11 flex-1 truncate font-mono text-xs"
-            />
-            <CopyButton value={url} label="Copy link" />
-          </div>
+          <p className="text-sm text-ink-soft">
+            {expired ? (
+              <span className="mark-fault">This link has expired.</span>
+            ) : (
+              <span>
+                Link active
+                {expiryLabel ? (
+                  <>
+                    {" "}
+                    · expires {expiryLabel}
+                  </>
+                ) : null}
+              </span>
+            )}
+          </p>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            {canShare ? (
-              <button
-                type="button"
-                onClick={onShare}
-                className="btn-accent inline-flex min-h-11 items-center justify-center gap-1.5 px-4"
-              >
-                <Share2 size={16} aria-hidden />
-                Share
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => openExternal(url)}
-              className="btn min-h-11"
-            >
-              Open
-            </button>
-          </div>
+          {url ? (
+            <>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  readOnly
+                  value={url}
+                  aria-label="Kid view link"
+                  className="field-input min-h-11 flex-1 truncate font-mono text-xs"
+                />
+                <CopyButton value={url} label="Copy link" />
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {canShare ? (
+                  <button
+                    type="button"
+                    onClick={onShare}
+                    className="btn-accent inline-flex min-h-11 items-center justify-center gap-1.5 px-4"
+                  >
+                    <Share2 size={16} aria-hidden />
+                    Share
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => openExternal(url)}
+                  className="btn min-h-11"
+                >
+                  Open
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-ink-soft">
+              {expired
+                ? "Regenerate to get a new link you can copy or share."
+                : "Regenerate when you need a fresh link to copy or share — the full URL is only shown once."}
+            </p>
+          )}
 
           <div className="border-t border-rule pt-4">
             {confirmRegenerate ? (
@@ -169,7 +219,7 @@ export default function KidViewLinkPanel({
                 onClick={() => setConfirmRegenerate(true)}
                 className="text-action min-h-11 text-sm"
               >
-                Regenerate link
+                {url ? "Regenerate link" : "Copy new link"}
               </button>
             )}
           </div>
@@ -184,7 +234,10 @@ export default function KidViewLinkPanel({
                   <button
                     type="button"
                     disabled={pending}
-                    onClick={() => run(() => revokeKidLink(personId))}
+                    onClick={() => {
+                      setRevealedToken(null);
+                      run(() => revokeKidLink(personId));
+                    }}
                     className="text-action mark-fault min-h-11 text-sm"
                   >
                     {pending ? "Turning off…" : "Confirm"}
@@ -209,7 +262,7 @@ export default function KidViewLinkPanel({
             )}
           </div>
         </div>
-      ) : null}
+      )}
 
       {error ? (
         <p role="status" className="text-sm mark-fault">

@@ -72,7 +72,7 @@ export default async function FamilyPage({
     loadPendingInviteLinks(supabase, household.id),
     supabase
       .from("person_kid_links")
-      .select("person_id, token")
+      .select("person_id, expires_at")
       .eq("household_id", household.id),
   ]);
 
@@ -96,10 +96,15 @@ export default async function FamilyPage({
 
   const children = people.filter((person) => person.kind === "child");
 
-  const kidLinkTokens: Record<string, string | null> = {};
+  const kidLinkSummaries: Record<
+    string,
+    { expiresAt: string | null }
+  > = {};
   if (!kidLinksResult.error) {
     for (const row of kidLinksResult.data ?? []) {
-      kidLinkTokens[row.person_id as string] = row.token as string;
+      kidLinkSummaries[row.person_id as string] = {
+        expiresAt: (row.expires_at as string | null) ?? null,
+      };
     }
   }
 
@@ -164,7 +169,7 @@ export default async function FamilyPage({
             schools={schools}
             locale={locale}
             startAdding={startAddingPerson}
-            kidLinkTokens={kidLinkTokens}
+            kidLinkSummaries={kidLinkSummaries}
             initialPersonId={openPersonId}
           />
         </Suspense>
