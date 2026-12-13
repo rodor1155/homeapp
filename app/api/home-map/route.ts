@@ -4,6 +4,8 @@ import {
   verifyHomeMapToken,
   HOME_MAP_COORD_DECIMALS,
 } from "@/lib/home-map";
+import { sessionAuthorizesHomeMapCoords } from "@/lib/home-map-auth";
+import { consumeHomeMapStitch } from "@/lib/home-map-quota";
 import {
   coalesceHomeMapStitch,
   homeMapStitchCacheGet,
@@ -15,7 +17,8 @@ import { createClient } from "@/lib/supabase-server";
 /* Stitches a map mosaic around the home so the hero can show the road and
    area without shipping a map SDK. Light (default) or dark (`style=dark`) for
    the evening-map Home screen. Auth: signed short-lived token from
-   resolveHomeMap, or a signed-in session. */
+   resolveHomeMap, or a signed-in session at the household's geocoded home only.
+   Cache misses count toward durable daily stitch caps (lib/home-map-quota.ts). */
 
 export const runtime = "nodejs";
 
@@ -57,6 +60,8 @@ export async function GET(request: Request) {
   const lng = roundCoord(lngRaw);
 
   const tokenOk = verifyHomeMapToken(token, lat, lng);
+  let stitchQuotaUserId: string | null = null;
+
   if (!tokenOk) {
     const supabase = await createClient();
     const {
@@ -65,10 +70,16 @@ export async function GET(request: Request) {
     if (!user) {
       return new Response("Sign in first.", { status: 401 });
     }
+    if (!(await sessionAuthorizesHomeMapCoords(supabase, user.id, lat, lng))) {
+      return new Response("Map coordinates must match your household home.", {
+        status: 403,
+      });
+    }
     const bucket = `home-map:user:${user.id}`;
     if (!takeToken(bucket, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS })) {
       return new Response("Too many map requests.", { status: 429 });
     }
+    stitchQuotaUserId = user.id;
   } else {
     const bucket = `home-map:token:${lat.toFixed(HOME_MAP_COORD_DECIMALS)}:${lng.toFixed(HOME_MAP_COORD_DECIMALS)}`;
     if (!takeToken(bucket, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS })) {
@@ -80,6 +91,14 @@ export async function GET(request: Request) {
   const cached = homeMapStitchCacheGet(cacheKey);
   if (cached) {
     return pngResponse(cached);
+  }
+
+  const quota = await consumeHomeMapStitch(stitchQuotaUserId);
+  if (quota === "user_limit" || quota === "global_limit") {
+    return new Response("Too many map stitches for today.", { status: 429 });
+  }
+  if (quota === "unavailable") {
+    return new Response("Map unavailable", { status: 503 });
   }
 
   try {

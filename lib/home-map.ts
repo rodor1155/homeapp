@@ -102,6 +102,16 @@ export function roundCoord(value: number): number {
   return Math.round(value * factor) / factor;
 }
 
+/** Whether request coords match a geocoded home pin (rounded to stitch buckets). */
+export function homeMapCoordsMatch(
+  lat: number,
+  lng: number,
+  home: { latitude: number; longitude: number } | null | undefined
+): boolean {
+  if (!home) return false;
+  return roundCoord(home.latitude) === lat && roundCoord(home.longitude) === lng;
+}
+
 /**
  * Dedicated HMAC secret only — never the service-role (or anon) key.
  * Unset = do not mint tokens; /api/home-map falls back to a signed-in session.
