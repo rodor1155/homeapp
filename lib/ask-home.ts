@@ -2,6 +2,12 @@
 // and loaders (pass any Supabase client).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  buildAskHomeTimingByEventId,
+  effectiveRequestBackBy,
+  type AskHomeEventTiming,
+  type AskHomeTimingRow,
+} from "@/lib/ask-home-calendar-link";
 import { formatDate, formatEventTime } from "@/lib/dates";
 import { APP_CALENDAR_TZ } from "@/lib/family";
 import type { Locale } from "@/lib/household";
@@ -34,6 +40,7 @@ export type HouseRequest = {
   decided_at: string | null;
   decision_note: string | null;
   approved_back_by: string | null;
+  calendar_event_id: string | null;
   created_at: string;
   household_people: HouseRequestPerson | HouseRequestPerson[] | null;
 };
@@ -94,8 +101,20 @@ const REQUEST_SELECT = `
   decided_at,
   decision_note,
   approved_back_by,
+  calendar_event_id,
   created_at,
   household_people ( name, kind )
+`;
+
+const LINKED_TIMING_SELECT = `
+  id,
+  calendar_event_id,
+  kind,
+  starts_at,
+  back_by,
+  approved_back_by,
+  status,
+  where_to
 `;
 
 const LEDGER_SELECT = `
@@ -448,9 +467,13 @@ export async function loadAskHomeHubStrip(
     if (row.kind === "lift" && londonDateIso(row.starts_at) === today) {
       const starts = new Date(row.starts_at);
       if (starts > now) {
+        const back = effectiveRequestBackBy(row);
+        const timeLine = back
+          ? `${formatEventTime(row.starts_at, locale)} · back by ${formatEventTime(back, locale)}`
+          : formatEventTime(row.starts_at, locale);
         liftsTonight.push({
           name: personNameFromRequest(row),
-          detail: `${formatEventTime(row.starts_at, locale)} · ${row.summary}`,
+          detail: `${timeLine} · ${row.summary}`,
         });
       }
     }
@@ -515,7 +538,7 @@ export function kidFacingRequestStatus(row: HouseRequest): KidFacingRequestStatu
   if (row.status === "declined") return "declined";
   if (row.status === "approved") {
     if (
-      row.kind === "go_out" &&
+      (row.kind === "go_out" || row.kind === "lift") &&
       row.approved_back_by &&
       row.approved_back_by !== row.back_by
     ) {
@@ -525,6 +548,29 @@ export function kidFacingRequestStatus(row: HouseRequest): KidFacingRequestStatu
   }
   return "waiting";
 }
+
+export type { AskHomeEventTiming };
+
+/** Approved Ask Home outings/lifts indexed by linked household_events.id. */
+export async function loadAskHomeTimingByEventId(
+  supabase: SupabaseClient,
+  householdId: string
+): Promise<Record<string, AskHomeEventTiming>> {
+  const { data, error } = await supabase
+    .from("house_requests")
+    .select(LINKED_TIMING_SELECT)
+    .eq("household_id", householdId)
+    .eq("status", "approved")
+    .not("calendar_event_id", "is", null);
+
+  if (error) {
+    console.error("[ask-home] loadAskHomeTimingByEventId", error.message);
+    return {};
+  }
+  return buildAskHomeTimingByEventId((data as AskHomeTimingRow[] | null) ?? []);
+}
+
+export { effectiveRequestBackBy };
 
 export type KidHouseRequestInput = {
   kind: string;
@@ -705,7 +751,8 @@ export function formatRequestWhen(
   const start = formatEventTime(row.starts_at, locale);
   const day = londonDateIso(row.starts_at);
   const today = todayIso();
-  const back = row.back_by ? formatEventTime(row.back_by, locale) : null;
+  const backIso = effectiveRequestBackBy(row);
+  const back = backIso ? formatEventTime(backIso, locale) : null;
   if (day === today) {
     return back ? `${start} · back by ${back}` : start;
   }

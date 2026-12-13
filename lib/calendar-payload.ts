@@ -11,6 +11,7 @@ import type {
 import type { PersonTimetableSlot } from "@/lib/timetable";
 import type { CalendarWindowRange } from "@/lib/calendar-window";
 import { monthParam } from "@/lib/calendar-month";
+import type { AskHomeEventTiming } from "@/lib/ask-home-calendar-link";
 
 export type CalendarRawPayload = {
   people: HouseholdPerson[];
@@ -20,6 +21,8 @@ export type CalendarRawPayload = {
   calendars: HouseholdCalendar[];
   sharedDates: HouseholdCalendarEvent[];
   timetableSlots: PersonTimetableSlot[];
+  /** Approved Ask Home rows keyed by household_events.id. */
+  askHomeByEventId: Record<string, AskHomeEventTiming>;
 };
 
 export type CalendarWindowPayload = CalendarRawPayload & {

@@ -238,8 +238,8 @@ export default function CalendarApp({
 
   const raw = payload;
   const items = useMemo(
-    () => buildCalendarItemsForMonth(raw, viewMonth),
-    [raw, viewMonth]
+    () => buildCalendarItemsForMonth(raw, viewMonth, locale),
+    [raw, viewMonth, locale]
   );
   const byDate = useMemo(() => itemsByDate(items), [items]);
   const label = formatMonth(monthParam(viewMonth), locale);

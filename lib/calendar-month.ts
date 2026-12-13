@@ -21,6 +21,11 @@ import {
 } from "@/lib/school-year-match";
 import type { Tone } from "@/lib/tones";
 import {
+  formatAskHomeTimingNote,
+  type AskHomeEventTiming,
+} from "@/lib/ask-home-calendar-link";
+import type { Locale } from "@/lib/household";
+import {
   timetableCalendarItems,
   type PersonTimetableSlot,
 } from "@/lib/timetable";
@@ -201,28 +206,41 @@ export function birthdayItems(
 export function eventItems(
   events: readonly HouseholdEvent[],
   people: readonly HouseholdPerson[],
-  key: MonthKey
+  key: MonthKey,
+  askHomeByEventId: Readonly<Record<string, AskHomeEventTiming>> = {},
+  locale: Locale = "UK"
 ): CalendarItem[] {
   const prefix = monthParam(key);
   const nameById = new Map(people.map((person) => [person.id, person.name]));
 
   return events
     .filter((event) => event.event_date.startsWith(prefix))
-    .map((event) => ({
-      key: `event-${event.id}`,
-      kind: "event" as const,
-      date: event.event_date.slice(0, 10),
-      title: event.title,
-      note: [
+    .map((event) => {
+      const timing = askHomeByEventId[event.id];
+      const meta = [
         EVENT_TYPE_LABEL[event.event_type],
         event.person_id ? nameById.get(event.person_id) : null,
       ]
         .filter(Boolean)
-        .join(" · "),
-      personId: event.person_id,
-      allDay: true,
-      notes: event.notes,
-    }));
+        .join(" · ");
+      const note = timing
+        ? `${meta} · ${formatAskHomeTimingNote(timing, locale)}`
+        : meta;
+
+      return {
+        key: `event-${event.id}`,
+        kind: "event" as const,
+        date: event.event_date.slice(0, 10),
+        title: event.title,
+        note,
+        personId: event.person_id,
+        allDay: timing ? false : true,
+        startsAt: timing?.startsAt,
+        endsAt: timing?.backBy ?? null,
+        location: timing?.whereTo ?? null,
+        notes: event.notes,
+      };
+    });
 }
 
 /** What the schools' own feeds say about this month, filtered to the years
