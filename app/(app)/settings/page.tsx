@@ -13,6 +13,7 @@ import { loadPendingInviteLinks } from "@/lib/invite-links";
 import { loadSentInvites } from "@/lib/invites";
 import { loadHouseholdMembers } from "@/lib/members";
 import { loadAccountDeletionPreview } from "@/lib/account-deletion";
+import { requiresPasswordStepUp } from "@/lib/account-deletion-step-up";
 import DeleteAccountPanel from "./DeleteAccountPanel";
 import HouseholdForm from "./HouseholdForm";
 import PeoplePanel from "./PeoplePanel";
@@ -189,6 +190,7 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
           preview={deletionPreview.households}
           canExport={entitlements.canExport}
           billingConfigured={billingConfigured}
+          requiresPasswordStepUp={requiresPasswordStepUp(user.identities)}
         />
       </Card>
 
