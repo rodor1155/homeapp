@@ -97,9 +97,6 @@ export async function GET(request: Request) {
   if (quota === "user_limit" || quota === "global_limit") {
     return new Response("Too many map stitches for today.", { status: 429 });
   }
-  if (quota === "unavailable") {
-    return new Response("Map unavailable", { status: 503 });
-  }
 
   try {
     const png = await coalesceHomeMapStitch(cacheKey, () =>
