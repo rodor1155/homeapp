@@ -10,6 +10,7 @@ import {
   type AppStoreSubscriptionRow,
   type SubscriptionEvent,
 } from "@/lib/appstore/entitlement";
+import { appStoreCountsSandboxEntitlements } from "@/lib/appstore/config";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /* Reads and writes of `app_store_subscriptions`. Service role only: callers
@@ -119,10 +120,19 @@ export async function applySubscriptionEvent(
     row.submitted_by = submittedBy ?? raced.submitted_by ?? null;
   }
 
+  const { household_id: lockedHousehold, ...renewalPatch } = rowFromEvent(
+    event,
+    householdId,
+    existing
+  );
+  if (lockedHousehold !== householdId) {
+    throw new AppStoreSubscriptionClaimConflict();
+  }
+
   const { data, error } = await admin
     .from("app_store_subscriptions")
     .update({
-      ...rowFromEvent(event, householdId, existing),
+      ...renewalPatch,
       submitted_by: submittedBy ?? existing.submitted_by ?? null,
       updated_at: updatedAt,
     })
@@ -163,9 +173,14 @@ export async function loadActiveAppStoreSubscription(
   }
 
   const now = new Date();
+  const countSandbox = appStoreCountsSandboxEntitlements();
   return (
     rows
-      .filter((row) => isAppStoreRowEntitled(row, now))
+      .filter(
+        (row) =>
+          (countSandbox || row.environment === "Production") &&
+          isAppStoreRowEntitled(row, now)
+      )
       .sort((a, b) => (accessEndsAt(b) ?? 0) - (accessEndsAt(a) ?? 0))[0] ??
     null
   );

@@ -45,3 +45,17 @@ export function appStoreConfig(): AppStoreConfig {
 export function isAppStoreConfigured(): boolean {
   return appStoreConfig().appAppleId !== null;
 }
+
+/**
+ * Whether Sandbox subscription rows should grant paid entitlements on this
+ * deployment. Before Production verification is configured, Sandbox must
+ * count so TestFlight and App Review flows work. After go-live, only
+ * Production rows count unless APPSTORE_COUNT_SANDBOX_ENTITLEMENTS=true
+ * (internal TestFlight on the production URL).
+ */
+export function appStoreCountsSandboxEntitlements(): boolean {
+  if (process.env.APPSTORE_COUNT_SANDBOX_ENTITLEMENTS?.trim() === "true") {
+    return true;
+  }
+  return !isAppStoreConfigured();
+}

@@ -1,15 +1,14 @@
 import {
   accessEndsAt,
-  accountTokenOf,
   isAppStoreRowEntitled,
   isHouseholdSubscription,
 } from "@/lib/appstore/entitlement";
+import { resolveHouseholdForTransaction } from "@/lib/appstore/claim-household";
 import { appStoreConfig } from "@/lib/appstore/config";
 import {
   AppStoreSubscriptionClaimConflict,
   applySubscriptionEvent,
   findAppStoreSubscription,
-  householdExists,
 } from "@/lib/appstore/subscriptions";
 import {
   AppStoreVerificationError,
@@ -99,9 +98,6 @@ export async function POST(request: Request) {
     if (membershipError) throw new Error(membershipError.message);
 
     const mine = (memberships ?? []).map((row) => row.household_id as string);
-    if (mine.length === 0) {
-      return fail(409, "Set up your household before subscribing.");
-    }
 
     let best: { entitled: boolean; endsAt: number | null; productId: string } | null =
       null;
@@ -112,30 +108,22 @@ export async function POST(request: Request) {
         transaction.originalTransactionId as string
       );
 
-      let householdId: string;
-      if (existing) {
-        if (!mine.includes(existing.household_id)) {
-          return fail(
-            409,
-            "This Apple subscription is already linked to another household."
-          );
+      const resolved = await resolveHouseholdForTransaction(
+        admin,
+        transaction,
+        mine,
+        existing
+      );
+      if (!resolved.ok) {
+        if (resolved.reason === "no_membership") {
+          return fail(409, "Set up your household before subscribing.");
         }
-        householdId = existing.household_id;
-      } else {
-        const token = accountTokenOf(transaction);
-        if (token && mine.includes(token)) {
-          householdId = token;
-        } else if (token && (await householdExists(admin, token))) {
-          return fail(
-            409,
-            "This Apple subscription is already linked to another household."
-          );
-        } else {
-          // No household on the purchase (or one that has since been deleted):
-          // it goes to the household this person is signed in to.
-          householdId = mine[0];
-        }
+        return fail(
+          409,
+          "This Apple subscription is already linked to another household."
+        );
       }
+      const householdId = resolved.householdId;
 
       let row;
       try {

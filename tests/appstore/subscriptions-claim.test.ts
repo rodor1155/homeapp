@@ -177,4 +177,41 @@ describe("applySubscriptionEvent — first claim races", () => {
       applySubscriptionEvent(admin, event(Date.now() + 1), OTHER_HOUSEHOLD, existing)
     ).rejects.toBeInstanceOf(AppStoreSubscriptionClaimConflict);
   });
+
+  it("allows only one household to win concurrent first claims", async () => {
+    const { admin, rows } = memoryAdmin();
+    const [first, second] = await Promise.allSettled([
+      applySubscriptionEvent(admin, event(1_000), HOUSEHOLD_ID, null, "user-a"),
+      applySubscriptionEvent(admin, event(2_000), OTHER_HOUSEHOLD, null, "user-b"),
+    ]);
+
+    expect(rows.size).toBe(1);
+    const owner = rows.get(ORIGINAL_TX)?.household_id;
+    const fulfilled = [first, second].filter((r) => r.status === "fulfilled");
+    const rejected = [first, second].filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].status === "rejected" && rejected[0].reason).toBeInstanceOf(
+      AppStoreSubscriptionClaimConflict
+    );
+    if (first.status === "fulfilled") {
+      expect(owner).toBe(HOUSEHOLD_ID);
+    } else {
+      expect(owner).toBe(OTHER_HOUSEHOLD);
+    }
+  });
+
+  it("does not change household_id when applying a renewal for the owner", async () => {
+    const { admin, rows } = memoryAdmin();
+    rows.set(ORIGINAL_TX, baseRow(HOUSEHOLD_ID));
+
+    await applySubscriptionEvent(
+      admin,
+      event(Date.now() + 90_000),
+      HOUSEHOLD_ID,
+      baseRow(HOUSEHOLD_ID),
+      "user-1"
+    );
+    expect(rows.get(ORIGINAL_TX)?.household_id).toBe(HOUSEHOLD_ID);
+  });
 });
