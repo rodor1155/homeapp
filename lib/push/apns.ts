@@ -3,10 +3,24 @@ import "server-only";
 import { createSign } from "node:crypto";
 import * as http2 from "node:http2";
 import type { ApnsCredentials } from "@/lib/push/config";
+import {
+  getApnsDeliverOverride,
+  getCachedApnsJwt,
+  JWT_TTL_MS,
+  setCachedApnsJwt,
+} from "@/lib/push/apns-runtime";
 
-const JWT_TTL_MS = 50 * 60 * 1000;
-
-let cachedJwt: { token: string; expiresAt: number } | null = null;
+export type {
+  ApnsDeliverFn,
+  ApnsDeliveryInput,
+  ApnsDeliveryResult,
+  ApnsHost,
+} from "@/lib/push/apns-types";
+import type {
+  ApnsDeliveryInput,
+  ApnsDeliveryResult,
+  ApnsHost,
+} from "@/lib/push/apns-types";
 
 function base64UrlJson(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -25,20 +39,14 @@ export function signApnsJwt(creds: ApnsCredentials, nowMs = Date.now()): string 
 }
 
 export function getApnsJwt(creds: ApnsCredentials, nowMs = Date.now()): string {
-  if (cachedJwt && cachedJwt.expiresAt > nowMs) {
-    return cachedJwt.token;
+  const cached = getCachedApnsJwt(nowMs);
+  if (cached) {
+    return cached.token;
   }
   const token = signApnsJwt(creds, nowMs);
-  cachedJwt = { token, expiresAt: nowMs + JWT_TTL_MS };
+  setCachedApnsJwt(token, nowMs + JWT_TTL_MS);
   return token;
 }
-
-/** Test hook: reset cached JWT between cases. */
-export function resetApnsJwtCacheForTests(): void {
-  cachedJwt = null;
-}
-
-export type ApnsHost = "sandbox" | "production";
 
 export function apnsOrigin(environment: ApnsHost): string {
   return environment === "sandbox"
@@ -50,36 +58,8 @@ export const DEFAULT_APNS_REQUEST_TIMEOUT_MS = 8_000;
 
 const DEFAULT_APNS_EXPIRATION_TTL_SEC = 24 * 60 * 60;
 
-export type ApnsDeliveryInput = {
-  environment: ApnsHost;
-  deviceToken: string;
-  jwt: string;
-  bundleId: string;
-  payload: object;
-  /** APNs `apns-priority` header; default `10` (immediate). */
-  priority?: string;
-  /** APNs `apns-expiration` as Unix epoch seconds; default now + 24h. */
-  expirationEpochSeconds?: number;
-  /** APNs `apns-collapse-id` when coalescing related alerts. */
-  collapseId?: string;
-  /** HTTP/2 session/request timeout; default {@link DEFAULT_APNS_REQUEST_TIMEOUT_MS}. */
-  requestTimeoutMs?: number;
-};
-
-export type ApnsDeliveryResult = {
-  status: number;
-  body: string;
-};
-
-export type ApnsDeliverFn = (input: ApnsDeliveryInput) => Promise<ApnsDeliveryResult>;
-
-let deliverOverride: ApnsDeliverFn | null = null;
-
-export function setApnsDeliverForTests(fn: ApnsDeliverFn | null): void {
-  deliverOverride = fn;
-}
-
 export function deliverApns(input: ApnsDeliveryInput): Promise<ApnsDeliveryResult> {
+  const deliverOverride = getApnsDeliverOverride();
   if (deliverOverride) return deliverOverride(input);
   return deliverApnsHttp2(input);
 }
