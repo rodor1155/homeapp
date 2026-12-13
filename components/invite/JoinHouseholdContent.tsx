@@ -10,6 +10,7 @@ import type { InviteLinkPreview } from "@/lib/invite-links";
 export type JoinView =
   | "signed-out"
   | "confirm"
+  | "email-unverified"
   | "already-member"
   | "expired"
   | "used"
@@ -55,6 +56,27 @@ export default function JoinHouseholdContent({
         <Link href="/sign-in" className={`${PRIMARY_BTN} mt-6`}>
           Sign in
         </Link>
+      </JoinCard>
+    );
+  }
+
+  if (view === "email-unverified") {
+    return (
+      <JoinCard>
+        <h1 className="text-xl text-ink">Confirm your email</h1>
+        <p className="mt-3 text-sm leading-relaxed text-ink-soft">
+          Before you can join a household, confirm the email address on your
+          account. Open the confirmation link we sent when you signed up, then
+          return to this page and sign in again.
+        </p>
+        <div className="mt-6 flex flex-col gap-3">
+          <Link href={signInHref} className={PRIMARY_BTN}>
+            I&apos;ve confirmed — sign in again
+          </Link>
+          <Link href="/dashboard" className={`${SECONDARY_BTN} text-center`}>
+            Not now
+          </Link>
+        </div>
       </JoinCard>
     );
   }

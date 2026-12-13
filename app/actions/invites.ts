@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { guardInviteAcceptEmail } from "@/lib/invite-accept";
 import { createClient } from "@/lib/supabase-server";
 import { loadPendingInvites, type PendingInvite } from "@/lib/invites";
 
@@ -19,7 +20,8 @@ export async function acceptInvite(inviteId: string): Promise<InviteState> {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "You are not signed in." };
+  const guard = guardInviteAcceptEmail(user);
+  if (!guard.ok) return { error: guard.error };
 
   const { error } = await supabase.rpc("accept_household_invite", {
     p_invite_id: inviteId,
@@ -37,7 +39,8 @@ export async function declineInvite(inviteId: string): Promise<InviteState> {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "You are not signed in." };
+  const guard = guardInviteAcceptEmail(user);
+  if (!guard.ok) return { error: guard.error };
 
   const { error } = await supabase.rpc("decline_household_invite", {
     p_invite_id: inviteId,
