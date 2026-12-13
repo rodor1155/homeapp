@@ -24,11 +24,11 @@ function functionSql(name: string): string {
   return SQL.slice(start, close + 2);
 }
 
+import { submitKidHouseRequest } from "@/app/actions/kid-ask-home";
 import {
   clientIpFromHeaders,
   friendlyKidRpcError,
-  submitKidHouseRequest,
-} from "@/app/actions/kid-ask-home";
+} from "@/lib/kid-ask-home-helpers";
 import { createKidLink } from "@/app/actions/kid-links";
 import { takeToken } from "@/lib/rate-limit";
 
