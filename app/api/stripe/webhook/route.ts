@@ -35,15 +35,20 @@ async function resolveHousehold(
 
 async function persist(
   householdId: string,
-  patch: SubscriptionPatch
-): Promise<void> {
-  const { error } = await saveSubscription(householdId, patch);
+  patch: SubscriptionPatch,
+  stripeEventCreatedAt: number
+): Promise<string> {
+  const { error, applied } = await saveSubscription(householdId, patch, {
+    stripeEventCreatedAt,
+  });
   // Thrown, not returned: the caller answers 500 so Stripe retries the event.
   if (error) throw new Error(error);
+  return applied ? "applied" : "stale event ignored";
 }
 
 async function handleCheckoutCompleted(
-  session: Stripe.Checkout.Session
+  session: Stripe.Checkout.Session,
+  stripeEventCreatedAt: number
 ): Promise<string> {
   const customerId = customerIdOf(session.customer);
   const householdId = await resolveHousehold(
@@ -58,7 +63,10 @@ async function handleCheckoutCompleted(
       : (session.subscription?.id ?? null);
 
   if (!subscriptionId) {
-    await persist(householdId, { stripe_customer_id: customerId });
+    const { error } = await saveSubscription(householdId, {
+      stripe_customer_id: customerId,
+    });
+    if (error) throw new Error(error);
     return "customer stored, no subscription on the session";
   }
 
@@ -67,15 +75,20 @@ async function handleCheckoutCompleted(
   const subscription =
     await createStripeClient().subscriptions.retrieve(subscriptionId);
 
-  await persist(householdId, {
-    stripe_customer_id: customerId,
-    ...patchFromSubscription(subscription),
-  });
-  return "subscription recorded";
+  const outcome = await persist(
+    householdId,
+    {
+      stripe_customer_id: customerId,
+      ...patchFromSubscription(subscription),
+    },
+    stripeEventCreatedAt
+  );
+  return outcome === "applied" ? "subscription recorded" : "stale event ignored";
 }
 
 async function handleSubscriptionEvent(
-  subscription: Stripe.Subscription
+  subscription: Stripe.Subscription,
+  stripeEventCreatedAt: number
 ): Promise<string> {
   const customerId = customerIdOf(subscription.customer);
   const householdId = await resolveHousehold(
@@ -84,11 +97,15 @@ async function handleSubscriptionEvent(
   );
   if (!householdId) return "no household for this customer";
 
-  await persist(householdId, {
-    stripe_customer_id: customerId,
-    ...patchFromSubscription(subscription),
-  });
-  return "subscription updated";
+  const outcome = await persist(
+    householdId,
+    {
+      stripe_customer_id: customerId,
+      ...patchFromSubscription(subscription),
+    },
+    stripeEventCreatedAt
+  );
+  return outcome === "applied" ? "subscription updated" : "stale event ignored";
 }
 
 export async function POST(request: Request) {
@@ -137,12 +154,18 @@ export async function POST(request: Request) {
 
     switch (event.type) {
       case "checkout.session.completed":
-        outcome = await handleCheckoutCompleted(event.data.object);
+        outcome = await handleCheckoutCompleted(
+          event.data.object,
+          event.created
+        );
         break;
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted":
-        outcome = await handleSubscriptionEvent(event.data.object);
+        outcome = await handleSubscriptionEvent(
+          event.data.object,
+          event.created
+        );
         break;
       default:
         outcome = "ignored";

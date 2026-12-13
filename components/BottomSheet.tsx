@@ -13,6 +13,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import {
+  focusInitialModal,
+  getFocusableElements,
+  trapTabKey,
+} from "@/lib/modal-focus";
 
 const DISMISS_DRAG_PX = 80;
 const DISMISS_VELOCITY = 0.45;
@@ -60,6 +65,7 @@ export default function BottomSheet({
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
@@ -88,12 +94,49 @@ export default function BottomSheet({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      const previous = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (previous?.isConnected) {
+        queueMicrotask(() => previous.focus());
+      }
+      return;
+    }
+
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const frame = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel) focusInitialModal(panel);
+    });
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      const panel = panelRef.current;
+      if (panel) trapTabKey(e, panel);
     };
+
+    const onFocusIn = (e: FocusEvent) => {
+      const panel = panelRef.current;
+      if (!panel || !(e.target instanceof Node)) return;
+      if (panel.contains(e.target)) return;
+      const focusables = getFocusableElements(panel);
+      (focusables[0] ?? panel).focus();
+    };
+
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocusIn);
+    };
   }, [open, onClose]);
 
   const finishDrag = useCallback(
@@ -182,6 +225,7 @@ export default function BottomSheet({
       <button
         type="button"
         aria-label="Close"
+        tabIndex={-1}
         className="absolute inset-0 bg-ink/40"
         onClick={onClose}
       />
@@ -190,6 +234,7 @@ export default function BottomSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         style={{
           transform: open && dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: isDragging ? "none" : "transform 200ms ease-out",

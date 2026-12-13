@@ -8,7 +8,8 @@ import { normalisePostcode } from "@/lib/address-lookup";
    sitting in the property address (postcodes.io, no key), then point the
    browser at /api/home-map with a short-lived signed token so the stitch
    route never has to be left open. If we cannot place the home, the hero
-   keeps its sage wash and nobody notices. */
+   keeps its sage wash and nobody notices. Stitched PNG caching (byte-bounded
+   LRU) lives in ./home-map-stitch-cache.ts and is used only from the route. */
 
 export type HomeMapStyle = "light" | "dark";
 

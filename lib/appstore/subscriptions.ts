@@ -51,6 +51,23 @@ export type ApplyResult = {
   applied: boolean;
 };
 
+/** Another household already owns this Apple original transaction id. */
+export class AppStoreSubscriptionClaimConflict extends Error {
+  constructor() {
+    super("Apple subscription already linked to another household");
+    this.name = "AppStoreSubscriptionClaimConflict";
+  }
+}
+
+function assertHouseholdMatch(
+  existing: AppStoreSubscriptionRow,
+  householdId: string
+): void {
+  if (existing.household_id !== householdId) {
+    throw new AppStoreSubscriptionClaimConflict();
+  }
+}
+
 /** Writes what Apple told us about one subscription. Throws on a DB error. */
 export async function applySubscriptionEvent(
   admin: SupabaseClient,
@@ -64,22 +81,58 @@ export async function applySubscriptionEvent(
     event.renewal,
     event.notificationSignedDate
   );
-  if (existing && isStaleEvent(existing, eventMs)) {
-    return { row: existing, applied: false };
+  if (existing) {
+    assertHouseholdMatch(existing, householdId);
+    if (isStaleEvent(existing, eventMs)) {
+      return { row: existing, applied: false };
+    }
   }
 
   const row: AppStoreSubscriptionRow = {
     ...rowFromEvent(event, householdId, existing),
     submitted_by: submittedBy ?? existing?.submitted_by ?? null,
   };
-  const { error } = await admin
-    .from("app_store_subscriptions")
-    .upsert(
-      { ...row, updated_at: new Date().toISOString() },
-      { onConflict: "original_transaction_id" }
+  const updatedAt = new Date().toISOString();
+
+  if (!existing) {
+    const { error: insertError } = await admin
+      .from("app_store_subscriptions")
+      .insert({ ...row, updated_at: updatedAt });
+    if (!insertError) {
+      return { row, applied: true };
+    }
+    if (insertError.code !== "23505") {
+      throw new Error(insertError.message);
+    }
+    const raced = await findAppStoreSubscription(
+      admin,
+      row.original_transaction_id
     );
+    if (!raced) {
+      throw new Error(insertError.message);
+    }
+    assertHouseholdMatch(raced, householdId);
+    if (isStaleEvent(raced, eventMs)) {
+      return { row: raced, applied: false };
+    }
+    existing = raced;
+    row.submitted_by = submittedBy ?? raced.submitted_by ?? null;
+  }
+
+  const { data, error } = await admin
+    .from("app_store_subscriptions")
+    .update({
+      ...rowFromEvent(event, householdId, existing),
+      submitted_by: submittedBy ?? existing.submitted_by ?? null,
+      updated_at: updatedAt,
+    })
+    .eq("original_transaction_id", row.original_transaction_id)
+    .eq("household_id", householdId)
+    .select(SELECT)
+    .maybeSingle();
   if (error) throw new Error(error.message);
-  return { row, applied: true };
+  if (!data) throw new AppStoreSubscriptionClaimConflict();
+  return { row: data as AppStoreSubscriptionRow, applied: true };
 }
 
 /**
