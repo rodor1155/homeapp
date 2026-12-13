@@ -7,6 +7,8 @@ import {
   type ParsedCalendar,
   type ParsedCalendarEvent,
 } from "@/lib/ics";
+import { CALENDAR_REFRESH_DAILY_CAP_MESSAGE } from "@/lib/calendar-refresh-limits";
+import { consumeCalendarRefresh } from "@/lib/calendar-refresh-quota";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /* A calendar the household shares, linked as an ICS feed: the family Google
@@ -29,6 +31,12 @@ export type HouseholdCalendarSync = {
 /** One in-flight sync per calendar so a double-tap on Refresh can't race. */
 const inflight = new Map<string, Promise<HouseholdCalendarSync>>();
 
+export type HouseholdCalendarSyncOptions = {
+  now?: Date;
+  /** Daily per-household budget applies only to user-triggered syncs. */
+  source?: "user" | "cron";
+};
+
 /**
  * Fetches one of the household's feeds and refreshes its cached occurrences
  * without wiping first. Upserts by uid, then drops orphans — a failed insert
@@ -36,12 +44,14 @@ const inflight = new Map<string, Promise<HouseholdCalendarSync>>();
  */
 export async function syncHouseholdCalendar(
   calendarId: string,
-  now: Date = new Date()
+  options: HouseholdCalendarSyncOptions = {}
 ): Promise<HouseholdCalendarSync> {
+  const now = options.now ?? new Date();
+  const source = options.source ?? "user";
   const existing = inflight.get(calendarId);
   if (existing) return existing;
 
-  const run = syncHouseholdCalendarInner(calendarId, now).finally(() => {
+  const run = syncHouseholdCalendarInner(calendarId, now, source).finally(() => {
     if (inflight.get(calendarId) === run) inflight.delete(calendarId);
   });
   inflight.set(calendarId, run);
@@ -50,7 +60,8 @@ export async function syncHouseholdCalendar(
 
 async function syncHouseholdCalendarInner(
   calendarId: string,
-  now: Date
+  now: Date,
+  source: "user" | "cron"
 ): Promise<HouseholdCalendarSync> {
   const supabase = createAdminClient();
 
@@ -86,6 +97,20 @@ async function syncHouseholdCalendarInner(
   const normalised = normaliseCalendarUrl(rawUrl);
   if ("error" in normalised) {
     return recordFailure(supabase, calendarId, normalised.error);
+  }
+
+  if (source === "user") {
+    const quota = await consumeCalendarRefresh(householdId);
+    if (quota === "limit") {
+      return { calendarId, count: 0, error: CALENDAR_REFRESH_DAILY_CAP_MESSAGE };
+    }
+    if (quota === "unavailable") {
+      return {
+        calendarId,
+        count: 0,
+        error: "We couldn’t refresh that calendar just now.",
+      };
+    }
   }
 
   let parsed: ParsedCalendar;

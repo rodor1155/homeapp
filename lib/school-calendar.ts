@@ -7,6 +7,8 @@ import {
   type ParsedCalendar,
   type ParsedCalendarEvent,
 } from "@/lib/ics";
+import { CALENDAR_REFRESH_DAILY_CAP_MESSAGE } from "@/lib/calendar-refresh-limits";
+import { consumeCalendarRefresh } from "@/lib/calendar-refresh-quota";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 /* A school's term calendar, linked as an ICS feed.
@@ -29,6 +31,12 @@ export type SchoolCalendarSync = {
 /** One in-flight sync per school so a double-tap on Refresh can't race deletes. */
 const inflight = new Map<string, Promise<SchoolCalendarSync>>();
 
+export type SchoolCalendarSyncOptions = {
+  now?: Date;
+  /** Daily per-household budget applies only to user-triggered syncs. */
+  source?: "user" | "cron";
+};
+
 /**
  * Fetches a school's feed and refreshes its cached occurrences without wiping
  * first. Upserts by uid, then drops orphans — a failed insert leaves the
@@ -36,12 +44,14 @@ const inflight = new Map<string, Promise<SchoolCalendarSync>>();
  */
 export async function syncSchoolCalendar(
   schoolId: string,
-  now: Date = new Date()
+  options: SchoolCalendarSyncOptions = {}
 ): Promise<SchoolCalendarSync> {
+  const now = options.now ?? new Date();
+  const source = options.source ?? "user";
   const existing = inflight.get(schoolId);
   if (existing) return existing;
 
-  const run = syncSchoolCalendarInner(schoolId, now).finally(() => {
+  const run = syncSchoolCalendarInner(schoolId, now, source).finally(() => {
     if (inflight.get(schoolId) === run) inflight.delete(schoolId);
   });
   inflight.set(schoolId, run);
@@ -50,7 +60,8 @@ export async function syncSchoolCalendar(
 
 async function syncSchoolCalendarInner(
   schoolId: string,
-  now: Date
+  now: Date,
+  source: "user" | "cron"
 ): Promise<SchoolCalendarSync> {
   const supabase = createAdminClient();
 
@@ -85,6 +96,20 @@ async function syncSchoolCalendarInner(
   const normalised = normaliseCalendarUrl(rawUrl);
   if ("error" in normalised) {
     return recordFailure(supabase, schoolId, normalised.error);
+  }
+
+  if (source === "user") {
+    const quota = await consumeCalendarRefresh(householdId);
+    if (quota === "limit") {
+      return { schoolId, count: 0, error: CALENDAR_REFRESH_DAILY_CAP_MESSAGE };
+    }
+    if (quota === "unavailable") {
+      return {
+        schoolId,
+        count: 0,
+        error: "We couldn’t refresh that calendar just now.",
+      };
+    }
   }
 
   let parsed: ParsedCalendar;

@@ -12,6 +12,7 @@ import {
   type HouseholdPerson,
 } from "@/lib/family";
 import { asMemberColour, nextFreeColour } from "@/lib/member-colours";
+import { assertInboundFeedCapacity } from "@/lib/calendar-inbound-feeds";
 import { syncHouseholdCalendar } from "@/lib/household-calendar";
 import { normaliseCalendarUrl } from "@/lib/ics";
 import { syncSchoolCalendar } from "@/lib/school-calendar";
@@ -336,15 +337,6 @@ export async function saveSchool(
   const caller = await resolveCaller(supabase);
   if (!caller.ok) return { error: caller.error };
 
-  const values = {
-    name,
-    address,
-    postcode,
-    notes,
-    calendar_url: calendarUrl,
-    calendar_title: calendarTitle,
-  };
-
   let savedId = schoolId;
   let previousUrl: string | null = null;
 
@@ -356,7 +348,31 @@ export async function saveSchool(
       .eq("household_id", caller.householdId)
       .maybeSingle();
     previousUrl = (existing?.calendar_url as string | null) ?? null;
+  }
 
+  try {
+    const feedCap = await assertInboundFeedCapacity(
+      supabase,
+      caller.householdId,
+      previousUrl,
+      calendarUrl
+    );
+    if (feedCap) return { error: feedCap };
+  } catch (error) {
+    console.error("[family] calendar feed cap check failed", error);
+    return { error: "We couldn’t save that calendar just now." };
+  }
+
+  const values = {
+    name,
+    address,
+    postcode,
+    notes,
+    calendar_url: calendarUrl,
+    calendar_title: calendarTitle,
+  };
+
+  if (schoolId) {
     const { error } = await supabase
       .from("schools")
       .update(values)
@@ -509,12 +525,6 @@ export async function saveHouseholdCalendar(
   const caller = await resolveCaller(supabase);
   if (!caller.ok) return { error: caller.error };
 
-  const values = {
-    name,
-    calendar_url: calendarUrl,
-    calendar_title: calendarTitle,
-  };
-
   let savedId = calendarId;
   let previousUrl: string | null = null;
 
@@ -526,7 +536,28 @@ export async function saveHouseholdCalendar(
       .eq("household_id", caller.householdId)
       .maybeSingle();
     previousUrl = (existing?.calendar_url as string | null) ?? null;
+  }
 
+  try {
+    const feedCap = await assertInboundFeedCapacity(
+      supabase,
+      caller.householdId,
+      previousUrl,
+      calendarUrl
+    );
+    if (feedCap) return { error: feedCap };
+  } catch (error) {
+    console.error("[family] household calendar feed cap check failed", error);
+    return { error: "We couldn’t save that calendar just now." };
+  }
+
+  const values = {
+    name,
+    calendar_url: calendarUrl,
+    calendar_title: calendarTitle,
+  };
+
+  if (calendarId) {
     const { error } = await supabase
       .from("household_calendars")
       .update(values)
