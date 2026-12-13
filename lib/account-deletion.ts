@@ -14,6 +14,11 @@ import {
   type AppleRevocationResult,
 } from "@/lib/apple-auth";
 import { loadActiveAppStoreSubscription } from "@/lib/appstore/subscriptions";
+import {
+  classifyHouseholdMemberships,
+  sameHouseholdIdSet,
+  sortHouseholdIds,
+} from "@/lib/account-deletion-snapshot";
 import { createAdminClient } from "@/lib/supabase-admin";
 
 const TERMINAL_STRIPE_STATUSES = new Set(["canceled", "incomplete_expired"]);
@@ -78,6 +83,18 @@ export type AccountDeletionHouseholdPreview = {
 export type AccountDeletionPreview = {
   households: AccountDeletionHouseholdPreview[];
 };
+
+type DeletionPendingRow = {
+  user_id: string;
+  sole_household_ids: string[];
+  shared_household_ids: string[];
+  stripe_done: boolean;
+  apple_done: boolean;
+  sole_memberships_removed: boolean;
+};
+
+const MEMBERSHIP_CHANGED_DELETION_MESSAGE =
+  "Your household memberships changed during account deletion. Please try again.";
 
 /** What deleting this account would do — computed server-side for the UI. */
 export async function loadAccountDeletionPreview(
@@ -154,35 +171,105 @@ export async function deleteAccountForUser(
 ): Promise<DeletionReport> {
   const admin = createAdminClient();
 
-  const memberships = await loadMemberships(admin, userId);
-  const soleIds = await soleMemberHouseholdIds(admin, userId);
-  const soleSet = new Set(soleIds);
-  const sharedIds = memberships
-    .map((row) => row.household_id)
-    .filter((id) => !soleSet.has(id));
+  const membershipIds = (await loadMemberships(admin, userId)).map(
+    (row) => row.household_id
+  );
+  const classified = await classifyMembershipsForUser(admin, userId, membershipIds);
+  const pending = await ensureDeletionPending(admin, userId, classified);
+
+  const soleIds = sortHouseholdIds(pending.sole_household_ids);
+  const sharedIds = sortHouseholdIds(pending.shared_household_ids);
 
   const stripe: StripeDeletionResult[] = [];
-  for (const householdId of soleIds) {
-    stripe.push(await cancelHouseholdSubscription(admin, householdId));
-  }
-  for (const householdId of sharedIds) {
-    const subscription = await loadSubscription(householdId);
-    if (subscription?.stripe_subscription_id) {
+
+  if (!pending.stripe_done) {
+    for (const householdId of soleIds) {
+      stripe.push(await cancelHouseholdSubscription(admin, householdId));
+    }
+    for (const householdId of sharedIds) {
+      const subscription = await loadSubscription(householdId);
+      if (subscription?.stripe_subscription_id) {
+        stripe.push({
+          householdId,
+          subscriptionId: subscription.stripe_subscription_id,
+          action: "kept_for_shared_household",
+        });
+      }
+    }
+    await updateDeletionPending(admin, userId, { stripe_done: true });
+  } else {
+    for (const householdId of soleIds) {
       stripe.push({
         householdId,
-        subscriptionId: subscription.stripe_subscription_id,
-        action: "kept_for_shared_household",
+        subscriptionId: null,
+        action: "no_subscription",
       });
+    }
+    for (const householdId of sharedIds) {
+      const subscription = await loadSubscription(householdId);
+      if (subscription?.stripe_subscription_id) {
+        stripe.push({
+          householdId,
+          subscriptionId: subscription.stripe_subscription_id,
+          action: "kept_for_shared_household",
+        });
+      }
     }
   }
 
-  // Before the user row goes (the stored token is deleted with it).
-  const apple = await revokeAppleSignInForUser(admin, userId);
+  let apple: AppleRevocationResult;
+  if (!pending.apple_done) {
+    apple = await revokeAppleSignInForUser(admin, userId);
+    await updateDeletionPending(admin, userId, { apple_done: true });
+  } else {
+    apple = { action: "no_token" };
+  }
+
+  if (!pending.sole_memberships_removed) {
+    const { error: soleError } = await admin.rpc(
+      "remove_account_deletion_sole_memberships",
+      {
+        p_user_id: userId,
+        p_sole_household_ids: soleIds,
+      }
+    );
+    if (soleError) {
+      throw new AccountDeletionError(
+        soleError.message.includes("sole-member") ||
+        soleError.message.includes("membership changed")
+          ? MEMBERSHIP_CHANGED_DELETION_MESSAGE
+          : soleError.message,
+        true
+      );
+    }
+    await updateDeletionPending(admin, userId, {
+      sole_memberships_removed: true,
+    });
+  }
+
+  const { error: recheckError } = await admin.rpc(
+    "recheck_account_deletion_shared_memberships",
+    {
+      p_user_id: userId,
+      p_expected_shared_ids: sharedIds,
+    }
+  );
+  if (recheckError) {
+    throw new AccountDeletionError(
+      recheckError.message.includes("membership changed") ||
+      recheckError.message.includes("shared household")
+        ? MEMBERSHIP_CHANGED_DELETION_MESSAGE
+        : recheckError.message,
+      true
+    );
+  }
 
   const { error: deleteError } = await admin.auth.admin.deleteUser(userId);
   if (deleteError) {
     throw new AccountDeletionError(deleteError.message);
   }
+
+  await admin.from("deletion_pending").delete().eq("user_id", userId);
 
   const { count: remainingMemberships } = await admin
     .from("household_members")
@@ -215,6 +302,110 @@ export async function deleteAccountForUser(
     stripe,
     apple,
   };
+}
+
+async function classifyMembershipsForUser(
+  admin: SupabaseClient,
+  userId: string,
+  membershipHouseholdIds: string[]
+): Promise<{ soleHouseholdIds: string[]; sharedHouseholdIds: string[] }> {
+  if (membershipHouseholdIds.length === 0) {
+    return { soleHouseholdIds: [], sharedHouseholdIds: [] };
+  }
+
+  const { data: others, error } = await admin
+    .from("household_members")
+    .select("household_id")
+    .in("household_id", membershipHouseholdIds)
+    .neq("user_id", userId);
+  if (error) throw new AccountDeletionError(error.message);
+
+  return classifyHouseholdMemberships(
+    membershipHouseholdIds,
+    (others ?? []).map((row) => row.household_id as string)
+  );
+}
+
+async function loadDeletionPending(
+  admin: SupabaseClient,
+  userId: string
+): Promise<DeletionPendingRow | null> {
+  const { data, error } = await admin
+    .from("deletion_pending")
+    .select(
+      "user_id, sole_household_ids, shared_household_ids, stripe_done, apple_done, sole_memberships_removed"
+    )
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) {
+    if (isMissingDeletionPendingRelation(error.message)) {
+      throw new AccountDeletionError(
+        "Account deletion is not ready yet (database migration pending). Please try again later.",
+        false
+      );
+    }
+    throw new AccountDeletionError(error.message);
+  }
+  return (data as DeletionPendingRow | null) ?? null;
+}
+
+async function ensureDeletionPending(
+  admin: SupabaseClient,
+  userId: string,
+  classified: { soleHouseholdIds: string[]; sharedHouseholdIds: string[] }
+): Promise<DeletionPendingRow> {
+  const existing = await loadDeletionPending(admin, userId);
+  if (existing) {
+    if (
+      !sameHouseholdIdSet(existing.sole_household_ids, classified.soleHouseholdIds) ||
+      !sameHouseholdIdSet(
+        existing.shared_household_ids,
+        classified.sharedHouseholdIds
+      )
+    ) {
+      throw new AccountDeletionError(MEMBERSHIP_CHANGED_DELETION_MESSAGE, true);
+    }
+    return existing;
+  }
+
+  const { data, error } = await admin
+    .from("deletion_pending")
+    .insert({
+      user_id: userId,
+      sole_household_ids: classified.soleHouseholdIds,
+      shared_household_ids: classified.sharedHouseholdIds,
+    })
+    .select(
+      "user_id, sole_household_ids, shared_household_ids, stripe_done, apple_done, sole_memberships_removed"
+    )
+    .single();
+  if (error) throw new AccountDeletionError(error.message);
+  return data as DeletionPendingRow;
+}
+
+async function updateDeletionPending(
+  admin: SupabaseClient,
+  userId: string,
+  patch: Partial<
+    Pick<
+      DeletionPendingRow,
+      "stripe_done" | "apple_done" | "sole_memberships_removed"
+    >
+  >
+): Promise<void> {
+  const { error } = await admin
+    .from("deletion_pending")
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq("user_id", userId);
+  if (error) throw new AccountDeletionError(error.message);
+}
+
+function isMissingDeletionPendingRelation(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("deletion_pending") &&
+    (lower.includes("does not exist") || lower.includes("could not find"))
+  );
 }
 
 async function loadMemberships(
