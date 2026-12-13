@@ -4,11 +4,14 @@ import {
   apnsReasonIndicatesEnvironmentMismatch,
   buildApnsRequestHeaders,
   DEFAULT_APNS_REQUEST_TIMEOUT_MS,
-  resetApnsJwtCacheForTests,
-  setApnsDeliverForTests,
   type ApnsDeliverFn,
   type ApnsDeliveryInput,
 } from "@/lib/push/apns";
+import {
+  resetApnsJwtCacheForTests,
+  setApnsDeliverForTests,
+} from "@/lib/push/apns-test-hooks";
+import { readApnsCredentials } from "@/lib/push/config";
 import { buildAskHomePushPayload } from "@/lib/push/send";
 import { isValidPushToken, normalisePushToken } from "@/lib/push/token";
 
@@ -189,6 +192,54 @@ describe("APNs request headers and errors", () => {
   });
 });
 
+describe("APNs test hooks and credentials", () => {
+  const envSnapshot = { ...process.env };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    process.env = { ...envSnapshot };
+    setApnsDeliverForTests(null);
+    resetApnsJwtCacheForTests();
+  });
+
+  it("refuses deliver override outside NODE_ENV=test", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => setApnsDeliverForTests(async () => ({ status: 200, body: "" }))).toThrow(
+      /NODE_ENV=test/
+    );
+  });
+
+  it("refuses JWT cache reset outside NODE_ENV=test", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => resetApnsJwtCacheForTests()).toThrow(/NODE_ENV=test/);
+  });
+
+  it("readApnsCredentials returns null when APNS_BUNDLE_ID is missing", () => {
+    vi.stubEnv("NODE_ENV", "test");
+    process.env.APNS_KEY_ID = "KEY";
+    process.env.APNS_TEAM_ID = "TEAM";
+    process.env.APNS_PRIVATE_KEY = "-----BEGIN PRIVATE KEY-----\nMOCK\n-----END PRIVATE KEY-----";
+    delete process.env.APNS_BUNDLE_ID;
+
+    expect(readApnsCredentials()).toBeNull();
+  });
+
+  it("readApnsCredentials includes bundle id when all vars are set", () => {
+    vi.stubEnv("NODE_ENV", "test");
+    process.env.APNS_KEY_ID = "KEY";
+    process.env.APNS_TEAM_ID = "TEAM";
+    process.env.APNS_PRIVATE_KEY = "key";
+    process.env.APNS_BUNDLE_ID = "co.rodor.homeapp";
+
+    expect(readApnsCredentials()).toEqual({
+      keyId: "KEY",
+      teamId: "TEAM",
+      privateKey: "key",
+      bundleId: "co.rodor.homeapp",
+    });
+  });
+});
+
 describe("push token validation", () => {
   it("accepts hex tokens between 32 and 200 characters", () => {
     expect(isValidPushToken(VALID_TOKEN)).toBe(true);
@@ -290,7 +341,8 @@ describe("sendPushToUser", () => {
 
     vi.resetModules();
     const apns = await import("@/lib/push/apns");
-    apns.setApnsDeliverForTests(async () => ({
+    const hooks = await import("@/lib/push/apns-test-hooks");
+    hooks.setApnsDeliverForTests(async () => ({
       status: 410,
       body: '{"reason":"Unregistered"}',
     }));
@@ -340,7 +392,8 @@ describe("sendPushToUser", () => {
 
     vi.resetModules();
     const apns = await import("@/lib/push/apns");
-    apns.setApnsDeliverForTests(async () => ({
+    const hooks = await import("@/lib/push/apns-test-hooks");
+    hooks.setApnsDeliverForTests(async () => ({
       status: 400,
       body: '{"reason":"DeviceTokenNotForTopic"}',
     }));
@@ -385,8 +438,9 @@ describe("sendPushToUser", () => {
 
     vi.resetModules();
     const apns = await import("@/lib/push/apns");
+    const hooks = await import("@/lib/push/apns-test-hooks");
     const deliver = vi.fn(async () => ({ status: 200, body: "" })) as ApnsDeliverFn;
-    apns.setApnsDeliverForTests(deliver);
+    hooks.setApnsDeliverForTests(deliver);
     vi.spyOn(apns, "getApnsJwt").mockReturnValue("jwt");
     const { sendPushToUser } = await import("@/lib/push/send");
     await sendPushToUser(
