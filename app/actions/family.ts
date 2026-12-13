@@ -37,7 +37,15 @@ export type FamilyState =
 
 type Caller =
   | { ok: false; error: string }
-  | { ok: true; householdId: string; userEmail: string | null };
+  | { ok: true; householdId: string; userEmail: string | null; role: string };
+
+const ADULT_ONLY_PEOPLE_MESSAGE =
+  "Only adults can add or change people in this household.";
+
+function adultPeopleGuard(role: string): FamilyState | null {
+  if (role === "owner" || role === "member") return null;
+  return { error: ADULT_ONLY_PEOPLE_MESSAGE };
+}
 
 async function resolveCaller(supabase: SupabaseClient): Promise<Caller> {
   const {
@@ -57,6 +65,7 @@ async function resolveCaller(supabase: SupabaseClient): Promise<Caller> {
     ok: true,
     householdId: membership.household_id as string,
     userEmail: user.email ?? null,
+    role: membership.role as string,
   };
 }
 
@@ -218,6 +227,8 @@ export async function savePerson(
   const supabase = await createClient();
   const caller = await resolveCaller(supabase);
   if (!caller.ok) return { error: caller.error };
+  const blocked = adultPeopleGuard(caller.role);
+  if (blocked) return blocked;
 
   // Child form can mint a school in the same save when the list is empty (or
   // when the household types a new name instead of picking). Adults ignore it.
@@ -292,6 +303,8 @@ export async function deletePerson(
   const supabase = await createClient();
   const caller = await resolveCaller(supabase);
   if (!caller.ok) return { error: caller.error };
+  const blocked = adultPeopleGuard(caller.role);
+  if (blocked) return blocked;
 
   const { error } = await supabase
     .from("household_people")
