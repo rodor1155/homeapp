@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   apnsReasonIndicatesBadToken,
+  apnsReasonIndicatesEnvironmentMismatch,
+  buildApnsRequestHeaders,
+  DEFAULT_APNS_REQUEST_TIMEOUT_MS,
   resetApnsJwtCacheForTests,
   setApnsDeliverForTests,
   type ApnsDeliverFn,
+  type ApnsDeliveryInput,
 } from "@/lib/push/apns";
+import { buildAskHomePushPayload } from "@/lib/push/send";
 import { isValidPushToken, normalisePushToken } from "@/lib/push/token";
 
 const h = vi.hoisted(() => {
@@ -113,6 +118,76 @@ vi.mock("@/lib/household", () => ({
 }));
 
 const VALID_TOKEN = "a".repeat(64);
+const SENSITIVE_PLACEHOLDER = "Mia at Willowbrook until 6:30pm";
+
+describe("buildAskHomePushPayload", () => {
+  it("uses generic lock-screen copy with no child or location details", () => {
+    for (const kind of ["new_request", "decision"] as const) {
+      const payload = buildAskHomePushPayload(kind);
+      const blob = JSON.stringify(payload);
+      expect(blob).not.toMatch(/Mia|Willowbrook|6:30|whereabouts|back by/i);
+      expect(payload.title).toBe("Hearth");
+      expect(payload.body).toMatch(/request/i);
+      expect(payload.body).not.toContain(SENSITIVE_PLACEHOLDER);
+    }
+    expect(buildAskHomePushPayload("new_request").body).toBe(
+      "You have a new request to review."
+    );
+    expect(buildAskHomePushPayload("decision").body).toBe("A request has been updated.");
+  });
+});
+
+describe("APNs request headers and errors", () => {
+  const baseInput: ApnsDeliveryInput = {
+    environment: "sandbox",
+    deviceToken: VALID_TOKEN,
+    jwt: "jwt-test",
+    bundleId: "co.rodor.homeapp",
+    payload: { aps: { alert: { title: "Hi", body: "There" } } },
+  };
+
+  it("sets apns-priority, apns-expiration (24h default), and optional collapse id", () => {
+    const nowSec = 1_700_000_000;
+    const defaultHeaders = buildApnsRequestHeaders(baseInput, nowSec);
+    expect(defaultHeaders["apns-priority"]).toBe("10");
+    expect(defaultHeaders["apns-expiration"]).toBe(String(nowSec + 24 * 60 * 60));
+    expect(defaultHeaders["apns-collapse-id"]).toBeUndefined();
+
+    const customHeaders = buildApnsRequestHeaders(
+      {
+        ...baseInput,
+        priority: "5",
+        expirationEpochSeconds: nowSec + 120,
+        collapseId: "ask-home-household-1",
+      },
+      nowSec
+    );
+    expect(customHeaders["apns-priority"]).toBe("5");
+    expect(customHeaders["apns-expiration"]).toBe(String(nowSec + 120));
+    expect(customHeaders["apns-collapse-id"]).toBe("ask-home-household-1");
+  });
+
+  it("uses an 8s default HTTP/2 request timeout constant", () => {
+    expect(DEFAULT_APNS_REQUEST_TIMEOUT_MS).toBe(8_000);
+  });
+
+  it("treats environment mismatch reasons separately from bad-token revoke", () => {
+    expect(
+      apnsReasonIndicatesEnvironmentMismatch(400, '{"reason":"DeviceTokenNotForTopic"}')
+    ).toBe(true);
+    expect(
+      apnsReasonIndicatesEnvironmentMismatch(400, '{"reason":"BadEnvironmentKeyInToken"}')
+    ).toBe(true);
+    expect(apnsReasonIndicatesBadToken(400, '{"reason":"DeviceTokenNotForTopic"}')).toBe(
+      false
+    );
+    expect(apnsReasonIndicatesBadToken(400, '{"reason":"BadEnvironmentKeyInToken"}')).toBe(
+      false
+    );
+    expect(apnsReasonIndicatesBadToken(410, '{"reason":"Unregistered"}')).toBe(true);
+    expect(apnsReasonIndicatesBadToken(400, '{"reason":"BadDeviceToken"}')).toBe(true);
+  });
+});
 
 describe("push token validation", () => {
   it("accepts hex tokens between 32 and 200 characters", () => {
@@ -230,6 +305,107 @@ describe("sendPushToUser", () => {
   it("detects BadDeviceToken bodies", () => {
     expect(apnsReasonIndicatesBadToken(400, '{"reason":"BadDeviceToken"}')).toBe(true);
     expect(apnsReasonIndicatesBadToken(400, '{"reason":"PayloadTooLarge"}')).toBe(false);
+  });
+
+  it("does not revoke on APNs environment mismatch responses", async () => {
+    process.env.PUSH_ENABLED = "1";
+    process.env.APNS_KEY_ID = "KEY";
+    process.env.APNS_TEAM_ID = "TEAM";
+    process.env.APNS_BUNDLE_ID = "co.rodor.homeapp";
+    process.env.APNS_PRIVATE_KEY = "any";
+
+    let revoked = false;
+    h.adminFrom.mockImplementation(() => ({
+      select: () => ({
+        eq: () => ({
+          is: async () => ({
+            data: [
+              {
+                id: "dev-1",
+                token: VALID_TOKEN,
+                environment: "production",
+              },
+            ],
+            error: null,
+          }),
+        }),
+      }),
+      update: () => ({
+        eq: async () => {
+          revoked = true;
+          return { error: null };
+        },
+      }),
+    }));
+
+    vi.resetModules();
+    const apns = await import("@/lib/push/apns");
+    apns.setApnsDeliverForTests(async () => ({
+      status: 400,
+      body: '{"reason":"DeviceTokenNotForTopic"}',
+    }));
+    vi.spyOn(apns, "getApnsJwt").mockReturnValue("jwt");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sendPushToUser } = await import("@/lib/push/send");
+    const result = await sendPushToUser("user-1", { title: "Hi", body: "There" });
+
+    expect(result.sent).toBe(0);
+    expect(revoked).toBe(false);
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[push] APNs environment mismatch for device",
+      "dev-1",
+      "production"
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("passes collapse id and expiration to APNs delivery", async () => {
+    process.env.PUSH_ENABLED = "1";
+    process.env.APNS_KEY_ID = "KEY";
+    process.env.APNS_TEAM_ID = "TEAM";
+    process.env.APNS_BUNDLE_ID = "co.rodor.homeapp";
+    process.env.APNS_PRIVATE_KEY = "any";
+
+    h.adminFrom.mockImplementation(() => ({
+      select: () => ({
+        eq: () => ({
+          is: async () => ({
+            data: [
+              {
+                id: "dev-1",
+                token: VALID_TOKEN,
+                environment: "sandbox",
+              },
+            ],
+            error: null,
+          }),
+        }),
+      }),
+    }));
+
+    vi.resetModules();
+    const apns = await import("@/lib/push/apns");
+    const deliver = vi.fn(async () => ({ status: 200, body: "" })) as ApnsDeliverFn;
+    apns.setApnsDeliverForTests(deliver);
+    vi.spyOn(apns, "getApnsJwt").mockReturnValue("jwt");
+    const { sendPushToUser } = await import("@/lib/push/send");
+    await sendPushToUser(
+      "user-1",
+      buildAskHomePushPayload("new_request"),
+      {
+        collapseId: "ask-home-1",
+        expirationEpochSeconds: 1_800_000_000,
+        priority: "5",
+      }
+    );
+
+    expect(deliver).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collapseId: "ask-home-1",
+        expirationEpochSeconds: 1_800_000_000,
+        priority: "5",
+      })
+    );
   });
 });
 
