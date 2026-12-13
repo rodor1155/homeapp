@@ -33,11 +33,6 @@ const TIGHTENED_POLICIES: { policy: string; table: string; sourceMigration: stri
       sourceMigration: "20260908111017_harden_security_definer_helpers.sql",
     },
     {
-      policy: "household_invites_insert",
-      table: "household_invites",
-      sourceMigration: "20260926140000_household_invite_links.sql",
-    },
-    {
       policy: "household_invites_update",
       table: "household_invites",
       sourceMigration: "20260908111017_harden_security_definer_helpers.sql",
@@ -117,6 +112,11 @@ describe("migration 20261213160000_teen_role_restrictions", () => {
   it("does not use DROP statements", () => {
     const withoutComments = MIGRATION.replace(/--[^\n]*/g, "");
     expect(withoutComments).not.toMatch(/\bdrop\b/i);
+  });
+
+  it("does not alter INSERT policies removed by paywall_gated_inserts", () => {
+    expect(SQL).not.toContain("alter policy household_invites_insert");
+    expect(SQL).not.toContain("alter policy household_events_insert");
   });
 
   it("repoints each sensitive policy to private.is_household_adult", () => {

@@ -4,15 +4,12 @@
 -- ---------------------------------------------------------------------------
 -- household_invites (email + link invites)
 -- ---------------------------------------------------------------------------
+-- INSERT has no RLS policy on production (20261028130000 paywall_gated_inserts:
+-- revoked INSERT + dropped household_invites_insert). Invites go through
+-- public.create_household_invite() below.
 
 alter policy household_invites_select on public.household_invites
   using (private.is_household_adult(household_id));
-
-alter policy household_invites_insert on public.household_invites
-  with check (
-    private.is_household_adult(household_id)
-    and invited_by = (select auth.uid())
-  );
 
 alter policy household_invites_update on public.household_invites
   using (private.is_household_adult(household_id))
