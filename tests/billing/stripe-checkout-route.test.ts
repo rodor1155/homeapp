@@ -12,7 +12,7 @@ const loadSubscription = vi.fn();
 const saveSubscription = vi.fn();
 const createStripeClient = vi.fn();
 const findPayingStripeSubscription = vi.fn();
-const findOpenCheckoutSessionForPrice = vi.fn();
+const findCheckoutSessionsForPrice = vi.fn();
 const patchFromSubscription = vi.fn();
 
 vi.mock("@/lib/household", () => ({
@@ -32,8 +32,8 @@ vi.mock("@/lib/billing", async (importOriginal) => {
     createStripeClient: (...args: unknown[]) => createStripeClient(...args),
     findPayingStripeSubscription: (...args: unknown[]) =>
       findPayingStripeSubscription(...args),
-    findOpenCheckoutSessionForPrice: (...args: unknown[]) =>
-      findOpenCheckoutSessionForPrice(...args),
+    findCheckoutSessionsForPrice: (...args: unknown[]) =>
+      findCheckoutSessionsForPrice(...args),
     patchFromSubscription: (...args: unknown[]) =>
       patchFromSubscription(...args),
   };
@@ -59,7 +59,7 @@ beforeEach(() => {
   loadSubscription.mockResolvedValue(null);
   saveSubscription.mockResolvedValue({ error: null, applied: true });
   findPayingStripeSubscription.mockResolvedValue(null);
-  findOpenCheckoutSessionForPrice.mockResolvedValue(null);
+  findCheckoutSessionsForPrice.mockResolvedValue({ open: null, latest: null });
   patchFromSubscription.mockReturnValue({
     stripe_subscription_id: "sub_synced",
     status: "active",
@@ -105,8 +105,9 @@ describe("POST /api/stripe/checkout idempotency", () => {
 
   it("reuses an open Checkout session for the same price", async () => {
     loadSubscription.mockResolvedValue({ stripe_customer_id: "cus_existing" });
-    findOpenCheckoutSessionForPrice.mockResolvedValue({
-      url: "https://checkout.stripe.com/reused",
+    findCheckoutSessionsForPrice.mockResolvedValue({
+      open: { url: "https://checkout.stripe.com/reused" },
+      latest: { id: "cs_open" },
     });
     const checkoutSessionsCreate = vi.fn();
     createStripeClient.mockReturnValue({
@@ -141,7 +142,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ customer: "cus_new", mode: "subscription" }),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none`,
       }
     );
   });
@@ -164,7 +165,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-canceled-sub_old`,
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-canceled-sub_old-none`,
       }
     );
   });
@@ -197,7 +198,32 @@ describe("POST /api/stripe/checkout idempotency", () => {
     );
     expect(new Set(checkoutKeys).size).toBe(1);
     expect(checkoutKeys[0]).toBe(
-      `hearth-checkout-${householdId}-${priceMonthly}-none-none`
+      `hearth-checkout-${householdId}-${priceMonthly}-none-none-none`
+    );
+  });
+
+  it("starts a new checkout after an expired session (distinct idempotency scope)", async () => {
+    loadSubscription.mockResolvedValue({
+      stripe_customer_id: "cus_existing",
+    });
+    findCheckoutSessionsForPrice.mockResolvedValue({
+      open: null,
+      latest: { id: "cs_expired_prior" },
+    });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/retry" });
+    createStripeClient.mockReturnValue({
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-cs_expired_prior`,
+      }
     );
   });
 });

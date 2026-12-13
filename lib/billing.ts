@@ -231,25 +231,67 @@ export async function findPayingStripeSubscription(
   return null;
 }
 
+export type CheckoutSessionsForPrice = {
+  /** An open session for this price — safe to send the customer back to. */
+  open: Stripe.Checkout.Session | null;
+  /** Newest subscription checkout for this price (any status), for idempotency scoping. */
+  latest: Stripe.Checkout.Session | null;
+};
+
+function sessionMatchesSubscriptionPrice(
+  session: Stripe.Checkout.Session,
+  priceId: string
+): boolean {
+  if (session.mode !== "subscription") return false;
+  const items = session.line_items?.data ?? [];
+  return items.some((item) => item.price?.id === priceId);
+}
+
+/**
+ * Lists recent checkout sessions once: reuse an open session for double-taps,
+ * and scope create idempotency from the latest attempt so a deliberate retry
+ * after an abandoned/expired checkout is not pinned to Stripe's 24h replay.
+ */
+export async function findCheckoutSessionsForPrice(
+  stripe: Stripe,
+  customerId: string,
+  priceId: string
+): Promise<CheckoutSessionsForPrice> {
+  const page = await stripe.checkout.sessions.list({
+    customer: customerId,
+    limit: 20,
+    expand: ["data.line_items"],
+  });
+  let latest: Stripe.Checkout.Session | null = null;
+  let open: Stripe.Checkout.Session | null = null;
+  for (const session of page.data) {
+    if (!sessionMatchesSubscriptionPrice(session, priceId)) continue;
+    if (!latest) latest = session;
+    if (session.status === "open" && session.url && !open) open = session;
+  }
+  return { open, latest };
+}
+
 /** Reuse an in-progress Checkout for the same price so double-taps share one session. */
 export async function findOpenCheckoutSessionForPrice(
   stripe: Stripe,
   customerId: string,
   priceId: string
 ): Promise<Stripe.Checkout.Session | null> {
-  const page = await stripe.checkout.sessions.list({
-    customer: customerId,
-    status: "open",
-    limit: 10,
-    expand: ["data.line_items"],
-  });
-  for (const session of page.data) {
-    if (session.mode !== "subscription" || !session.url) continue;
-    const items = session.line_items?.data ?? [];
-    const matches = items.some((item) => item.price?.id === priceId);
-    if (matches) return session;
-  }
-  return null;
+  const { open } = await findCheckoutSessionsForPrice(stripe, customerId, priceId);
+  return open;
+}
+
+/** Stripe idempotency `extra` segment for checkout.session.create. */
+export function checkoutCreateIdempotencyExtra(
+  priceId: string,
+  existing: Pick<
+    SubscriptionRow,
+    "status" | "stripe_subscription_id"
+  > | null,
+  latestCheckoutSessionId: string | null
+): string {
+  return `${priceId}-${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}-${latestCheckoutSessionId ?? "none"}`;
 }
 
 export function stripeIdempotencyKey(kind: string, householdId: string, extra = ""): string {
