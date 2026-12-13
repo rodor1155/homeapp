@@ -25,9 +25,11 @@ const h = vi.hoisted(() => ({
     latitude: HOME_LAT,
     longitude: HOME_LNG,
   })),
-  consumeStitch: vi.fn(async () => "ok" as const),
+  consumeStitch: vi.fn<(userId: string | null) => Promise<"ok">>(async () => "ok"),
   stitchCacheGet: vi.fn(() => undefined as Buffer | undefined),
-  coalesce: vi.fn(async () => Buffer.from("fake-png-bytes")),
+  coalesce: vi.fn<(key: string, stitch: () => Promise<Buffer>) => Promise<Buffer>>(
+    async () => Buffer.from("fake-png-bytes")
+  ),
 }));
 
 vi.mock("@/lib/supabase-server", () => ({
@@ -59,13 +61,14 @@ vi.mock("@/lib/home-map", async (importOriginal) => {
 });
 
 vi.mock("@/lib/home-map-quota", () => ({
-  consumeHomeMapStitch: (...args: unknown[]) => h.consumeStitch(...args),
+  consumeHomeMapStitch: (userId: string | null) => h.consumeStitch(userId),
 }));
 
 vi.mock("@/lib/home-map-stitch-cache", () => ({
   homeMapStitchCacheGet: () => h.stitchCacheGet(),
   homeMapStitchCacheSet: vi.fn(),
-  coalesceHomeMapStitch: (...args: unknown[]) => h.coalesce(...args),
+  coalesceHomeMapStitch: (key: string, stitch: () => Promise<Buffer>) =>
+    h.coalesce(key, stitch),
 }));
 
 type Route = typeof import("@/app/api/home-map/route");
