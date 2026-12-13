@@ -9,8 +9,11 @@ import {
   type MonthKey,
 } from "@/lib/calendar-month";
 
-/** Bump when the stored payload shape changes. */
-export const CALENDAR_CACHE_VERSION = 1;
+/** Bump when the stored payload shape or merge semantics change. */
+export const CALENDAR_CACHE_VERSION = 2;
+
+/** Drop session mirrors after this age so deletes and secrets do not linger in-tab. */
+export const CALENDAR_SESSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 /** Months before the anchor month included in one window. */
 export const CALENDAR_MONTHS_BEFORE = 1;
@@ -142,41 +145,93 @@ export function buildCacheEnvelope<T>(
   };
 }
 
+export function isCalendarCacheEnvelopeFresh(
+  envelope: CalendarCacheEnvelope<unknown>,
+  nowMs: number = Date.now()
+): boolean {
+  const fetched = Date.parse(envelope.fetchedAt);
+  if (Number.isNaN(fetched)) return false;
+  return nowMs - fetched <= CALENDAR_SESSION_CACHE_TTL_MS;
+}
+
 export function parseCacheEnvelope<T>(
-  raw: string | null | undefined
+  raw: string | null | undefined,
+  options?: { nowMs?: number; requireFresh?: boolean }
 ): CalendarCacheEnvelope<T> | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as CalendarCacheEnvelope<T>;
     if (parsed.version !== CALENDAR_CACHE_VERSION) return null;
     if (!parsed.householdId || !parsed.anchorYm || !parsed.payload) return null;
+    if (
+      options?.requireFresh &&
+      !isCalendarCacheEnvelopeFresh(parsed, options.nowMs ?? Date.now())
+    ) {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
   }
 }
 
-/** Merge two raw calendar payloads — rows deduped by id / key. */
+/** Rows whose calendar day falls inside [from, to] (inclusive ISO dates). */
+function isDatedRowInIsoRange(
+  startsAt: string,
+  from: string,
+  to: string,
+  calendarEventDate: (startsAt: string) => string | null
+): boolean {
+  const day = calendarEventDate(startsAt);
+  return day != null && day >= from && day <= to;
+}
+
+/**
+ * Merge adjacent window fetches. Full-list tables come from the latest fetch;
+ * window-bounded ICS rows keep cached data outside the incoming range.
+ */
 export function mergeCalendarRawPayload<
   T extends {
     people: readonly { id: string }[];
     schools: readonly { id: string }[];
     events: readonly { id: string }[];
-    schoolDates: readonly { id: string }[];
+    schoolDates: readonly { id: string; starts_at: string }[];
     calendars: readonly { id: string }[];
-    sharedDates: readonly { id: string }[];
+    sharedDates: readonly { id: string; starts_at: string }[];
     timetableSlots: readonly { id: string }[];
+    window: { startYm: string; endYm: string };
   },
->(base: T, incoming: T): T {
+>(
+  base: T,
+  incoming: T,
+  bounds: { from: string; to: string },
+  calendarEventDate: (startsAt: string) => string | null
+): T {
+  const keepOutsideIncomingWindow = <
+    R extends { id: string; starts_at: string },
+  >(
+    rows: readonly R[],
+    fresh: readonly R[]
+  ): R[] => {
+    const kept = rows.filter(
+      (row) =>
+        !isDatedRowInIsoRange(
+          row.starts_at,
+          bounds.from,
+          bounds.to,
+          calendarEventDate
+        )
+    );
+    return dedupeById(kept, fresh);
+  };
+
   return {
-    ...base,
-    people: dedupeById(base.people, incoming.people),
-    schools: dedupeById(base.schools, incoming.schools),
-    events: dedupeById(base.events, incoming.events),
-    schoolDates: dedupeById(base.schoolDates, incoming.schoolDates),
-    calendars: dedupeById(base.calendars, incoming.calendars),
-    sharedDates: dedupeById(base.sharedDates, incoming.sharedDates),
-    timetableSlots: dedupeById(base.timetableSlots, incoming.timetableSlots),
+    ...incoming,
+    schoolDates: keepOutsideIncomingWindow(base.schoolDates, incoming.schoolDates),
+    sharedDates: keepOutsideIncomingWindow(
+      base.sharedDates,
+      incoming.sharedDates
+    ),
   };
 }
 
