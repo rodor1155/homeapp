@@ -57,7 +57,7 @@ beforeEach(() => {
     household: { id: householdId, name: "Test", locale: "UK" },
   });
   loadSubscription.mockResolvedValue(null);
-  saveSubscription.mockResolvedValue({ error: null });
+  saveSubscription.mockResolvedValue({ error: null, applied: true });
   findPayingStripeSubscription.mockResolvedValue(null);
   findOpenCheckoutSessionForPrice.mockResolvedValue(null);
   patchFromSubscription.mockReturnValue({
@@ -93,7 +93,8 @@ describe("POST /api/stripe/checkout idempotency", () => {
       expect.objectContaining({
         stripe_customer_id: "cus_existing",
         stripe_subscription_id: "sub_synced",
-      })
+      }),
+      expect.objectContaining({ stripeEventCreatedAt: expect.any(Number) })
     );
     const checkoutSessionsCreate = vi.fn();
     createStripeClient.mockReturnValue({
