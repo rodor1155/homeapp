@@ -50,16 +50,9 @@ export async function POST(request: Request) {
   }
 
   const { data: membership } = await queryActiveMembership(supabase, user.id);
-  const role = membership?.role;
-  if (role === "teen") {
+  if (membership?.role !== "owner") {
     return Response.json(
-      { error: "Only adults can start checkout for this household." },
-      { status: 403 }
-    );
-  }
-  if (role !== "owner" && role !== "member") {
-    return Response.json(
-      { error: "Only adults can start checkout for this household." },
+      { error: "Only the household owner can manage billing." },
       { status: 403 }
     );
   }

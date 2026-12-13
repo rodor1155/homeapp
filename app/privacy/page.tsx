@@ -308,6 +308,10 @@ export default function PrivacyPage() {
         </article>
 
         <footer className="mt-10 border-t border-rule pt-6 text-center text-sm text-ink-faint">
+          <Link href="/terms" className="text-action">
+            Terms
+          </Link>
+          <span className="mx-2">·</span>
           <Link href="/sign-in" className="text-action">
             Back to sign in
           </Link>

@@ -198,6 +198,10 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
         <Link href="/privacy" className="text-action text-xs">
           Privacy policy
         </Link>
+        <span className="mx-2">·</span>
+        <Link href="/terms" className="text-action text-xs">
+          Terms
+        </Link>
       </p>
     </div>
   );
