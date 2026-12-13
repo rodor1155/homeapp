@@ -132,7 +132,7 @@ export async function GET(request: Request) {
     if (item.kind === "school") {
       schoolsSummary.processed += 1;
       try {
-        const result = await syncSchoolCalendar(item.id);
+        const result = await syncSchoolCalendar(item.id, { source: "cron" });
         if (result.error) {
           schoolsSummary.errors += 1;
           console.error(`[calendars] school ${item.id} — ${result.error}`);
@@ -147,7 +147,7 @@ export async function GET(request: Request) {
     } else {
       householdSummary.processed += 1;
       try {
-        const result = await syncHouseholdCalendar(item.id);
+        const result = await syncHouseholdCalendar(item.id, { source: "cron" });
         if (result.error) {
           householdSummary.errors += 1;
           console.error(`[calendars] household ${item.id} — ${result.error}`);
