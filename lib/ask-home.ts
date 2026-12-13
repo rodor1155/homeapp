@@ -490,6 +490,8 @@ export const KID_REQUEST_SUMMARY_MAX = 120;
 export const KID_REQUEST_NOTE_MAX = 300;
 export const KID_REQUEST_WHERE_TO_MAX = 120;
 export const KID_REQUEST_AMOUNT_PENCE_MAX = 100_000;
+/** Adult decision note on approve/decline — matches `house_requests_decision_note_len`. */
+export const REQUEST_DECISION_NOTE_MAX = 300;
 
 export type KidFacingRequestStatus =
   | "waiting"
@@ -546,6 +548,20 @@ export type KidHouseRequestValidation =
       note: string | null;
     }
   | { ok: false; error: string };
+
+export type HouseRequestDecisionNoteValidation =
+  | { ok: true; note: string | null }
+  | { ok: false; error: string };
+
+export function validateHouseRequestDecisionNote(
+  note: string | null | undefined
+): HouseRequestDecisionNoteValidation {
+  const trimmed = note?.trim() ?? "";
+  if (trimmed.length > REQUEST_DECISION_NOTE_MAX) {
+    return { ok: false, error: "That note is too long." };
+  }
+  return { ok: true, note: trimmed || null };
+}
 
 export function validateKidHouseRequestInput(
   input: KidHouseRequestInput
