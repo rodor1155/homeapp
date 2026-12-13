@@ -4,6 +4,9 @@ import type { HouseRequest } from "@/lib/ask-home";
 import type { Locale } from "@/lib/household";
 import type { MemberColourKey } from "@/lib/member-colours";
 
+/** Default lifetime for new or regenerated kid-view secret links. */
+export const DEFAULT_KID_LINK_TTL_DAYS = 90;
+
 /** 256-bit token → base64url without padding (same shape as the ICS feed). */
 export const KID_VIEW_TOKEN_LENGTH = 43;
 

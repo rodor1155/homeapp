@@ -4,9 +4,16 @@ import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { queryActiveMembership } from "@/lib/household";
+import {
+  defaultKidLinkExpiresAt,
+  hashKidToken,
+} from "@/lib/kid-view-hash";
+import { DEFAULT_KID_LINK_TTL_DAYS } from "@/lib/kid-view";
 import { createClient } from "@/lib/supabase-server";
 
-export type KidLinkState = { error?: string; ok?: boolean } | undefined;
+export type KidLinkState =
+  | { error?: string; ok?: boolean; token?: string }
+  | undefined;
 
 function newKidLinkToken(): string {
   return randomBytes(32).toString("base64url");
@@ -46,7 +53,10 @@ function adultKidLinkGuard(role: string): KidLinkState | null {
 }
 
 /** Create a kid-view link for a child in the active household. */
-export async function createKidLink(personId: string): Promise<KidLinkState> {
+export async function createKidLink(
+  personId: string,
+  options?: { ttlDays?: number }
+): Promise<KidLinkState> {
   const caller = await resolveHousehold();
   if (!caller.ok) return { error: caller.error };
   const blocked = adultKidLinkGuard(caller.role);
@@ -54,22 +64,44 @@ export async function createKidLink(personId: string): Promise<KidLinkState> {
 
   const { data: existing } = await caller.supabase
     .from("person_kid_links")
-    .select("token")
+    .select("token_hash, expires_at")
     .eq("person_id", personId)
     .eq("household_id", caller.householdId)
     .maybeSingle();
 
-  if (existing?.token) {
-    return { ok: true };
+  if (existing?.token_hash) {
+    const existingExpiry = existing.expires_at as string | null;
+    if (!existingExpiry || new Date(existingExpiry) > new Date()) {
+      return { ok: true };
+    }
   }
 
   const token = newKidLinkToken();
-  const { error } = await caller.supabase.from("person_kid_links").insert({
+  const tokenHash = hashKidToken(token);
+  const ttlDays = options?.ttlDays ?? DEFAULT_KID_LINK_TTL_DAYS;
+  const expiresAt = defaultKidLinkExpiresAt(new Date(), ttlDays);
+
+  const row = {
     person_id: personId,
     household_id: caller.householdId,
-    token,
+    token: null,
+    token_hash: tokenHash,
+    expires_at: expiresAt,
     created_by: caller.userId,
-  });
+  };
+
+  const { error } = existing?.token_hash
+    ? await caller.supabase
+        .from("person_kid_links")
+        .update({
+          token: null,
+          token_hash: tokenHash,
+          expires_at: expiresAt,
+          rotated_at: new Date().toISOString(),
+        })
+        .eq("person_id", personId)
+        .eq("household_id", caller.householdId)
+    : await caller.supabase.from("person_kid_links").insert(row);
 
   if (error) {
     console.error("[kid-links] create", error.message);
@@ -77,20 +109,32 @@ export async function createKidLink(personId: string): Promise<KidLinkState> {
   }
 
   refresh();
-  return { ok: true };
+  return { ok: true, token };
 }
 
-/** Replace the token — the old URL 404s. */
-export async function regenerateKidLink(personId: string): Promise<KidLinkState> {
+/** Replace the token — the old URL 404s. Returns the new plaintext link once. */
+export async function regenerateKidLink(
+  personId: string,
+  options?: { ttlDays?: number }
+): Promise<KidLinkState> {
   const caller = await resolveHousehold();
   if (!caller.ok) return { error: caller.error };
   const blocked = adultKidLinkGuard(caller.role);
   if (blocked) return blocked;
 
   const token = newKidLinkToken();
+  const tokenHash = hashKidToken(token);
+  const ttlDays = options?.ttlDays ?? DEFAULT_KID_LINK_TTL_DAYS;
+  const expiresAt = defaultKidLinkExpiresAt(new Date(), ttlDays);
+
   const { data, error } = await caller.supabase
     .from("person_kid_links")
-    .update({ token, rotated_at: new Date().toISOString() })
+    .update({
+      token: null,
+      token_hash: tokenHash,
+      expires_at: expiresAt,
+      rotated_at: new Date().toISOString(),
+    })
     .eq("person_id", personId)
     .eq("household_id", caller.householdId)
     .select("person_id")
@@ -105,7 +149,7 @@ export async function regenerateKidLink(personId: string): Promise<KidLinkState>
   }
 
   refresh();
-  return { ok: true };
+  return { ok: true, token };
 }
 
 /** Delete the link — the URL 404s. */

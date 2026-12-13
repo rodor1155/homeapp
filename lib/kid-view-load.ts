@@ -14,6 +14,7 @@ import type {
   KidViewItemKind,
   KidViewPayload,
 } from "@/lib/kid-view";
+import { hashKidToken } from "@/lib/kid-view-hash";
 import {
   asMemberColour,
   colourAtIndex,
@@ -299,11 +300,12 @@ export async function loadKidViewForToken(
   now: Date = new Date()
 ): Promise<KidViewPayload | null> {
   const admin = createAdminClient();
+  const tokenHash = hashKidToken(token);
 
   const { data: link } = await admin
     .from("person_kid_links")
     .select("person_id, household_id, expires_at")
-    .eq("token", token)
+    .eq("token_hash", tokenHash)
     .maybeSingle();
 
   if (!link?.person_id || !link?.household_id) return null;
@@ -313,6 +315,16 @@ export async function loadKidViewForToken(
 
   const personId = link.person_id as string;
   const householdId = link.household_id as string;
+
+  void admin
+    .from("person_kid_links")
+    .update({ last_used_at: now.toISOString() })
+    .eq("token_hash", tokenHash)
+    .then(({ error }) => {
+      if (error) {
+        console.error("[kid-view] last_used_at", error.message);
+      }
+    });
 
   const { data: person } = await admin
     .from("household_people")

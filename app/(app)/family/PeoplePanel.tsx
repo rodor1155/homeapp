@@ -23,7 +23,9 @@ import {
   type PersonKind,
   type School,
 } from "@/lib/family";
-import KidViewLinkPanel from "@/components/kid/KidViewLinkPanel";
+import KidViewLinkPanel, {
+  type KidViewLinkSummary,
+} from "@/components/kid/KidViewLinkPanel";
 import type { Locale } from "@/lib/household";
 import {
   asMemberColour,
@@ -38,7 +40,7 @@ type Props = {
   schools: School[];
   locale: Locale;
   startAdding?: boolean;
-  kidLinkTokens?: Record<string, string | null>;
+  kidLinkSummaries?: Record<string, KidViewLinkSummary>;
   initialPersonId?: string | null;
 };
 
@@ -47,7 +49,7 @@ export default function PeoplePanel({
   schools,
   locale,
   startAdding = false,
-  kidLinkTokens = {},
+  kidLinkSummaries = {},
   initialPersonId = null,
 }: Props) {
   const router = useRouter();
@@ -94,7 +96,7 @@ export default function PeoplePanel({
               people={people}
               schools={schools}
               locale={locale}
-              kidLinkToken={kidLinkTokens[person.id] ?? null}
+              kidLinkSummary={kidLinkSummaries[person.id] ?? null}
               initialOpen={linkedPerson?.id === person.id}
               onCloseEdit={clearPersonParam}
             />
@@ -122,7 +124,7 @@ function PersonRow({
   people,
   schools,
   locale,
-  kidLinkToken,
+  kidLinkSummary,
   initialOpen = false,
   onCloseEdit,
 }: {
@@ -130,7 +132,7 @@ function PersonRow({
   people: HouseholdPerson[];
   schools: School[];
   locale: Locale;
-  kidLinkToken: string | null;
+  kidLinkSummary: KidViewLinkSummary | null;
   initialOpen?: boolean;
   onCloseEdit?: () => void;
 }) {
@@ -188,7 +190,8 @@ function PersonRow({
             <KidViewLinkPanel
               personId={person.id}
               personName={person.name}
-              token={kidLinkToken}
+              linkSummary={kidLinkSummary}
+              locale={locale}
             />
           ) : null}
           <RemovePerson person={person} />

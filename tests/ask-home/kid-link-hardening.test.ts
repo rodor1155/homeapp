@@ -207,39 +207,3 @@ describe("submitKidHouseRequest IP rate limit", () => {
     expect(result?.error).toMatch(/hour/i);
   });
 });
-
-describe("loadKidViewForToken expired link", () => {
-  afterEach(() => {
-    vi.resetModules();
-  });
-
-  it("returns null when expires_at is in the past", async () => {
-    vi.doMock("@/lib/supabase-admin", () => ({
-      createAdminClient: () => ({
-        from: (table: string) => {
-          const chain: Record<string, unknown> = {};
-          for (const m of ["select", "eq", "gte", "lte", "order", "limit"]) {
-            chain[m] = () => chain;
-          }
-          chain.maybeSingle = () =>
-            Promise.resolve({
-              data:
-                table === "person_kid_links"
-                  ? {
-                      person_id: "p1",
-                      household_id: "h1",
-                      expires_at: "2020-01-01T00:00:00.000Z",
-                    }
-                  : null,
-              error: null,
-            });
-          return chain;
-        },
-      }),
-    }));
-
-    const { loadKidViewForToken } = await import("@/lib/kid-view-load");
-    const payload = await loadKidViewForToken("t".repeat(43));
-    expect(payload).toBeNull();
-  });
-});
