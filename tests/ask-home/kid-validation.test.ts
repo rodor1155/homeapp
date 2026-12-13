@@ -101,4 +101,17 @@ describe("validateKidHouseRequestInput", () => {
     });
     expect(result.ok).toBe(true);
   });
+
+  it("rejects go out when back-by is not after starts_at", () => {
+    const result = validateKidHouseRequestInput({
+      kind: "go_out",
+      summary: "Park",
+      startsAtLocal: baseStart,
+      backByLocal: baseStart,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/after you head out/i);
+    }
+  });
 });

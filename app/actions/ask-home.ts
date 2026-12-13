@@ -4,7 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PLAN_REQUIRED } from "@/lib/gated-inserts";
-import { parseLondonDateTimeLocal } from "@/lib/ask-home";
+import {
+  parseLondonDateTimeLocal,
+  validateHouseRequestDecisionNote,
+} from "@/lib/ask-home";
 import { queryActiveMembership } from "@/lib/household";
 import { createClient } from "@/lib/supabase-server";
 
@@ -76,10 +79,13 @@ export async function decideRequest(
   const caller = await resolveHousehold(supabase);
   if ("error" in caller) return { error: caller.error };
 
+  const decisionNote = validateHouseRequestDecisionNote(input.note);
+  if (!decisionNote.ok) return { error: decisionNote.error };
+
   const { error } = await supabase.rpc("decide_house_request", {
     p_request_id: requestId,
     p_status: input.status,
-    p_note: input.note?.trim() || null,
+    p_note: decisionNote.note,
     p_approved_back_by: input.approvedBackBy?.trim() || null,
   });
 
