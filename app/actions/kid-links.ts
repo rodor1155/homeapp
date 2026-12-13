@@ -33,13 +33,24 @@ async function resolveHousehold() {
     supabase,
     userId: user.id,
     householdId: membership.household_id as string,
+    role: membership.role as string,
   };
+}
+
+const ADULT_ONLY_MESSAGE =
+  "Only adults can manage kid view links for this household.";
+
+function adultKidLinkGuard(role: string): KidLinkState | null {
+  if (role === "owner" || role === "member") return null;
+  return { error: ADULT_ONLY_MESSAGE };
 }
 
 /** Create a kid-view link for a child in the active household. */
 export async function createKidLink(personId: string): Promise<KidLinkState> {
   const caller = await resolveHousehold();
   if (!caller.ok) return { error: caller.error };
+  const blocked = adultKidLinkGuard(caller.role);
+  if (blocked) return blocked;
 
   const { data: existing } = await caller.supabase
     .from("person_kid_links")
@@ -73,6 +84,8 @@ export async function createKidLink(personId: string): Promise<KidLinkState> {
 export async function regenerateKidLink(personId: string): Promise<KidLinkState> {
   const caller = await resolveHousehold();
   if (!caller.ok) return { error: caller.error };
+  const blocked = adultKidLinkGuard(caller.role);
+  if (blocked) return blocked;
 
   const token = newKidLinkToken();
   const { data, error } = await caller.supabase
@@ -99,6 +112,8 @@ export async function regenerateKidLink(personId: string): Promise<KidLinkState>
 export async function revokeKidLink(personId: string): Promise<KidLinkState> {
   const caller = await resolveHousehold();
   if (!caller.ok) return { error: caller.error };
+  const blocked = adultKidLinkGuard(caller.role);
+  if (blocked) return blocked;
 
   const { error } = await caller.supabase
     .from("person_kid_links")
@@ -109,6 +124,36 @@ export async function revokeKidLink(personId: string): Promise<KidLinkState> {
   if (error) {
     console.error("[kid-links] revoke", error.message);
     return { error: "We couldn’t turn off the kid view link just now." };
+  }
+
+  refresh();
+  return { ok: true };
+}
+
+/** Pause or resume Ask Home from a kid's secret link (adults only). */
+export async function setKidLinkAsksEnabled(
+  personId: string,
+  enabled: boolean
+): Promise<KidLinkState> {
+  const caller = await resolveHousehold();
+  if (!caller.ok) return { error: caller.error };
+  const blocked = adultKidLinkGuard(caller.role);
+  if (blocked) return blocked;
+
+  const { data, error } = await caller.supabase
+    .from("person_kid_links")
+    .update({ asks_enabled: enabled })
+    .eq("person_id", personId)
+    .eq("household_id", caller.householdId)
+    .select("person_id")
+    .maybeSingle();
+
+  if (error) {
+    console.error("[kid-links] setKidLinkAsksEnabled", error.message);
+    return { error: "We couldn’t update ask settings just now." };
+  }
+  if (!data) {
+    return { error: "There isn’t a kid view link for that person yet." };
   }
 
   refresh();

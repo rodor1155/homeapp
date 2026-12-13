@@ -302,11 +302,14 @@ export async function loadKidViewForToken(
 
   const { data: link } = await admin
     .from("person_kid_links")
-    .select("person_id, household_id")
+    .select("person_id, household_id, expires_at")
     .eq("token", token)
     .maybeSingle();
 
   if (!link?.person_id || !link?.household_id) return null;
+
+  const expiresAt = link.expires_at as string | null;
+  if (expiresAt && new Date(expiresAt) <= now) return null;
 
   const personId = link.person_id as string;
   const householdId = link.household_id as string;
