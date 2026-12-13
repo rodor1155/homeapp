@@ -5,6 +5,8 @@ import { queryActiveMembership } from "@/lib/household";
 import { isValidPushToken, normalisePushToken } from "@/lib/push/token";
 import { createAdminClient } from "@/lib/supabase-admin";
 
+export const MAX_ACTIVE_PUSH_DEVICES_PER_USER = 10;
+
 export type RegisterPushDeviceInput = {
   token: string;
   environment: "sandbox" | "production";
@@ -33,6 +35,53 @@ export async function registerPushDevice(
   const householdId = membership?.household_id ?? null;
   const now = new Date().toISOString();
 
+  const admin = createAdminClient();
+
+  const { data: existing, error: lookupError } = await admin
+    .from("push_devices")
+    .select("user_id, revoked_at")
+    .eq("token", token)
+    .maybeSingle();
+
+  if (lookupError) {
+    return { ok: false, error: "Could not save the device token.", status: 500 };
+  }
+
+  const ownActiveToken =
+    existing?.user_id === userId && existing.revoked_at === null;
+
+  if (
+    existing &&
+    existing.user_id !== userId &&
+    existing.revoked_at === null
+  ) {
+    return {
+      ok: false,
+      error: "This device token is already registered to another account.",
+      status: 409,
+    };
+  }
+
+  if (!ownActiveToken) {
+    const { count, error: countError } = await admin
+      .from("push_devices")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+
+    if (countError) {
+      return { ok: false, error: "Could not save the device token.", status: 500 };
+    }
+
+    if ((count ?? 0) >= MAX_ACTIVE_PUSH_DEVICES_PER_USER) {
+      return {
+        ok: false,
+        error: `You can register at most ${MAX_ACTIVE_PUSH_DEVICES_PER_USER} active devices.`,
+        status: 429,
+      };
+    }
+  }
+
   const row = {
     user_id: userId,
     household_id: householdId,
@@ -44,9 +93,7 @@ export async function registerPushDevice(
     revoked_at: null,
   };
 
-  // Upsert on token via service role so a device moving between accounts does not
-  // trip RLS on another user's row; caller identity is fixed above.
-  const { error } = await createAdminClient().from("push_devices").upsert(row, {
+  const { error } = await admin.from("push_devices").upsert(row, {
     onConflict: "token",
   });
 
