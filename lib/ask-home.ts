@@ -126,6 +126,9 @@ const LEDGER_SELECT = `
   household_people ( name )
 `;
 
+/** Recent IOU lines on the adult Requests tab — bounded to avoid PostgREST caps. */
+export const LEDGER_RECENT_ENTRIES_LIMIT = 15;
+
 function listOk<T>(items: T[]): AskHomeList<T> {
   return { items, fault: null };
 }
@@ -285,7 +288,7 @@ export async function loadLedger(
   supabase: SupabaseClient,
   householdId: string
 ): Promise<LedgerBalances> {
-  const [peopleRes, entriesRes] = await Promise.all([
+  const [peopleRes, entriesRes, balancesRes] = await Promise.all([
     supabase
       .from("household_people")
       .select("id, name")
@@ -296,7 +299,10 @@ export async function loadLedger(
       .select(LEDGER_SELECT)
       .eq("household_id", householdId)
       .order("created_at", { ascending: false })
-      .limit(15),
+      .limit(LEDGER_RECENT_ENTRIES_LIMIT),
+    supabase.rpc("household_ledger_balances", {
+      p_household_id: householdId,
+    }),
   ]);
 
   if (peopleRes.error) {
@@ -307,43 +313,30 @@ export async function loadLedger(
     console.error("[ask-home] loadLedger entries", entriesRes.error.message);
     return { balances: [], recentEntries: [], fault: "We couldn’t load the IOU ledger just now." };
   }
+  if (balancesRes.error) {
+    console.error("[ask-home] loadLedger balances", balancesRes.error.message);
+    return { balances: [], recentEntries: [], fault: "We couldn’t load the IOU ledger just now." };
+  }
 
   const people = (peopleRes.data ?? []) as { id: string; name: string }[];
   const entries = (entriesRes.data as HouseLedgerEntry[] | null) ?? [];
 
-  const sumByPerson = new Map<string, number>();
-  for (const person of people) {
-    sumByPerson.set(person.id, 0);
-  }
+  const balanceRows =
+    (balancesRes.data as { person_id: string; balance_pence: number }[] | null) ??
+    [];
+  const balanceByPerson = new Map(
+    balanceRows.map((row) => [row.person_id, row.balance_pence])
+  );
 
-  const { data: allAmounts, error: sumError } = await supabase
-    .from("house_ledger_entries")
-    .select("person_id, amount_pence")
-    .eq("household_id", householdId);
+  const peopleForBalances =
+    balanceRows.length > 0
+      ? people.filter((person) => balanceByPerson.has(person.id))
+      : people;
 
-  if (!sumError && allAmounts) {
-    for (const row of allAmounts as { person_id: string; amount_pence: number }[]) {
-      const prev = sumByPerson.get(row.person_id) ?? 0;
-      sumByPerson.set(row.person_id, prev + row.amount_pence);
-    }
-  } else {
-    await Promise.all(
-      people.map(async (person) => {
-        const { data, error } = await supabase.rpc("person_ledger_balance", {
-          p_household_id: householdId,
-          p_person_id: person.id,
-        });
-        if (!error && typeof data === "number") {
-          sumByPerson.set(person.id, data);
-        }
-      })
-    );
-  }
-
-  const balances = people.map((person) => ({
+  const balances = peopleForBalances.map((person) => ({
     personId: person.id,
     personName: person.name,
-    balancePence: sumByPerson.get(person.id) ?? 0,
+    balancePence: balanceByPerson.get(person.id) ?? 0,
   }));
 
   const recentEntries = entries.map((entry) => ({
@@ -729,19 +722,17 @@ export async function loadKidPersonLedgerBalance(
   householdId: string,
   personId: string
 ): Promise<number | null> {
-  const { data, error } = await supabase
-    .from("house_ledger_entries")
-    .select("amount_pence")
-    .eq("household_id", householdId)
-    .eq("person_id", personId);
+  const { data, error } = await supabase.rpc("person_ledger_balance", {
+    p_household_id: householdId,
+    p_person_id: personId,
+  });
 
   if (error) {
     console.error("[ask-home] loadKidPersonLedgerBalance", error.message);
     return null;
   }
 
-  const rows = (data as { amount_pence: number }[] | null) ?? [];
-  return rows.reduce((sum, row) => sum + row.amount_pence, 0);
+  return typeof data === "number" ? data : null;
 }
 
 export function formatRequestWhen(

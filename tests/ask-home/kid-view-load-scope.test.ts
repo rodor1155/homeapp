@@ -39,20 +39,15 @@ const requestsData = [
   },
 ];
 
-const ledgerData = [
-  { person_id: "p1", household_id: "h1", amount_pence: 200 },
-  { person_id: "p1", household_id: "h1", amount_pence: -50 },
-  { person_id: "p-other", household_id: "h1", amount_pence: 999 },
-];
-
 function makeClient() {
   let lastRequestFilters: EqFilter[] = [];
-  let lastLedgerFilters: EqFilter[] = [];
+  let lastLedgerRpc:
+    | { name: string; args: Record<string, unknown> }
+    | null = null;
 
   const from = (table: string) => {
     const filters: EqFilter[] = [];
     if (table === "house_requests") lastRequestFilters = filters;
-    if (table === "house_ledger_entries") lastLedgerFilters = filters;
 
     const resultForTable = () =>
       table === "house_requests"
@@ -65,18 +60,7 @@ function makeClient() {
             ),
             error: null,
           }
-        : table === "house_ledger_entries"
-          ? {
-              data: ledgerData.filter((row) =>
-                filters.every(
-                  (f) =>
-                    String((row as Record<string, unknown>)[f.column]) ===
-                    f.value
-                )
-              ),
-              error: null,
-            }
-          : { data: [] as unknown[], error: null };
+        : { data: [] as unknown[], error: null };
 
     const row =
       table === "person_kid_links"
@@ -120,11 +104,18 @@ function makeClient() {
 
   return {
     from,
+    rpc: (name: string, args: Record<string, unknown>) => {
+      lastLedgerRpc = { name, args };
+      if (name === "person_ledger_balance") {
+        return Promise.resolve({ data: 150, error: null });
+      }
+      return Promise.resolve({ data: null, error: { message: "unknown" } });
+    },
     get requestFilters() {
       return lastRequestFilters;
     },
-    get ledgerFilters() {
-      return lastLedgerFilters;
+    get ledgerRpc() {
+      return lastLedgerRpc;
     },
   };
 }
@@ -157,11 +148,9 @@ describe("loadKidViewForToken ask-home scope", () => {
         { column: "household_id", value: "h1" },
       ])
     );
-    expect(client.ledgerFilters).toEqual(
-      expect.arrayContaining([
-        { column: "person_id", value: "p1" },
-        { column: "household_id", value: "h1" },
-      ])
-    );
+    expect(client.ledgerRpc).toEqual({
+      name: "person_ledger_balance",
+      args: { p_household_id: "h1", p_person_id: "p1" },
+    });
   });
 });
