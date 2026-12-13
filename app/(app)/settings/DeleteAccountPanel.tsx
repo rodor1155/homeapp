@@ -32,21 +32,27 @@ export default function DeleteAccountPanel({
   preview,
   canExport,
   billingConfigured,
+  requiresPasswordStepUp = false,
   demo = false,
   initialConfirmText = "",
 }: {
   preview: AccountDeletionHouseholdPreview[];
   canExport: boolean;
   billingConfigured: boolean;
+  /** Email/password sign-in — must re-enter password to delete. */
+  requiresPasswordStepUp?: boolean;
   /** Screenshot preview — renders the panel without server actions. */
   demo?: boolean;
   initialConfirmText?: string;
 }) {
   const [confirmText, setConfirmText] = useState(initialConfirmText);
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const armed = confirmText.trim() === CONFIRMATION;
+  const armed =
+    confirmText.trim() === CONFIRMATION &&
+    (!requiresPasswordStepUp || password.length > 0);
   const cancelingSubscription = preview.some((row) => row.cancelSubscription);
   const appStoreSubscription = preview.some((row) => row.appStoreSubscription);
 
@@ -54,7 +60,10 @@ export default function DeleteAccountPanel({
     if (demo) return;
     setError(null);
     startTransition(async () => {
-      const result = await deleteAccount(confirmText);
+      const result = await deleteAccount(
+        confirmText,
+        requiresPasswordStepUp ? password : undefined
+      );
       if (result?.error) setError(result.error);
     });
   }
@@ -124,6 +133,23 @@ export default function DeleteAccountPanel({
         </ul>
 
         <div className="mt-5 border-t border-rule pt-4">
+          {requiresPasswordStepUp ? (
+            <div className="mb-4">
+            <Field
+              label="Current password"
+              note="Required to confirm it is you."
+            >
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                className="field-input min-h-11"
+              />
+            </Field>
+            </div>
+          ) : null}
+
           <Field
             label={`Type ${CONFIRMATION} to confirm`}
             note="Nothing happens until this matches."

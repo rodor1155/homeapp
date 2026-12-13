@@ -9,7 +9,13 @@ export const metadata = {
   description: "Your Hearth account and data have been deleted.",
 };
 
-export default function AccountDeletedPage() {
+export default async function AccountDeletedPage(
+  props: PageProps<"/account-deleted">
+) {
+  const { followup, session } = await props.searchParams;
+  const showAppleFollowUp = followup === "apple";
+  const showSessionFollowUp = session === "uncleared";
+
   return (
     <div className="min-h-dvh bg-paper">
       <ClearOfflineCacheOnMount />
@@ -24,6 +30,21 @@ export default function AccountDeletedPage() {
             Your account and data have been deleted. You can close this page, or
             create a new account if you want to start again.
           </p>
+          {showAppleFollowUp ? (
+            <p className="text-sm leading-relaxed text-ink-soft" role="status">
+              We could not confirm that Hearth was removed from your Apple
+              Account automatically. On your iPhone or at appleid.apple.com,
+              check Settings › Apple Account › Sign-In &amp; Security › Apps
+              Using Apple Account and remove Hearth Home if it is still listed.
+            </p>
+          ) : null}
+          {showSessionFollowUp ? (
+            <p className="text-sm leading-relaxed text-ink-soft" role="status">
+              This browser may still show you as signed in. Close this tab or
+              clear site data for Hearth if anything still opens without asking
+              you to sign in.
+            </p>
+          ) : null}
           <Link href="/sign-up" className="btn min-h-11 px-6">
             Create a new account
           </Link>
