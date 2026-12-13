@@ -20,11 +20,23 @@ describe("redactSecretTokenPathsInUrl", () => {
     );
   });
 
+  it("redacts household ICS subscribe tokens", () => {
+    const raw =
+      "https://hearth.example/api/ics/YWJjZGVmZ2hpams.ics?v=1#tail";
+    expect(redactSecretTokenPathsInUrl(raw)).toBe(
+      "https://hearth.example/api/ics/[token]?v=1#tail",
+    );
+    expect(redactSecretTokenPathsInUrl("/api/ics/feed-token.ics")).toBe(
+      "/api/ics/[token]",
+    );
+  });
+
   it("leaves ordinary routes unchanged", () => {
     const urls = [
       "/dashboard",
       "https://hearth.example/family?person=1",
       "/sign-in?next=%2Fjoin%2Fshould-not-touch-query",
+      "/api/home-map?style=light",
     ];
     for (const url of urls) {
       expect(redactSecretTokenPathsInUrl(url)).toBe(url);
@@ -35,7 +47,9 @@ describe("redactSecretTokenPathsInUrl", () => {
 describe("urlStillExposesSecretToken", () => {
   it("detects raw token segments", () => {
     expect(urlStillExposesSecretToken("/kid/real-token")).toBe(true);
+    expect(urlStillExposesSecretToken("/api/ics/real-feed-token")).toBe(true);
     expect(urlStillExposesSecretToken("/join/[token]")).toBe(false);
+    expect(urlStillExposesSecretToken("/api/ics/[token]")).toBe(false);
   });
 });
 

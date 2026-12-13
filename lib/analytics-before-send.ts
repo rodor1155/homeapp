@@ -1,17 +1,21 @@
 import type { BeforeSendEvent } from "@vercel/analytics";
 
-/** Public routes whose single path segment is a secret bearer token. */
-const SECRET_TOKEN_PATH = /^\/(kid|join)\/[^/?#]+/;
+/** Public routes whose path includes a secret bearer token segment. */
+const SECRET_TOKEN_PATH =
+  /^\/(?:(?:kid|join)\/[^/?#]+|api\/ics\/[^/?#]+)/;
 
-const REDACTED_TOKEN_PATH = /^\/(kid|join)\/\[token\](?:\/|$)/;
+const REDACTED_TOKEN_PATH =
+  /^\/(?:(?:kid|join)\/\[token\]|api\/ics\/\[token\])(?:\/|$)/;
 
 export function redactSecretTokenPathname(pathname: string): string {
-  return pathname.replace(/^\/(kid|join)\/[^/?#]+/, "/$1/[token]");
+  return pathname
+    .replace(/^\/(kid|join)\/[^/?#]+/, "/$1/[token]")
+    .replace(/^\/api\/ics\/[^/?#]+/, "/api/ics/[token]");
 }
 
 /**
- * Strip secret bearer tokens from `/kid/[token]` and `/join/[token]` URLs
- * before they reach Vercel Web Analytics.
+ * Strip secret bearer tokens from `/kid/[token]`, `/join/[token]`, and
+ * `/api/ics/[token]` URLs before they reach Vercel Web Analytics.
  */
 export function redactSecretTokenPathsInUrl(url: string): string {
   if (!url) return url;
@@ -33,10 +37,9 @@ export function redactSecretTokenPathsInUrl(url: string): string {
     parsed.pathname = redactSecretTokenPathname(parsed.pathname);
     return parsed.toString();
   } catch {
-    return url.replace(
-      /\/(kid|join)\/[^/?#]+/g,
-      "/$1/[token]",
-    );
+    return url
+      .replace(/\/(kid|join)\/[^/?#]+/g, "/$1/[token]")
+      .replace(/\/api\/ics\/[^/?#]+/g, "/api/ics/[token]");
   }
 }
 
@@ -47,7 +50,7 @@ export function urlStillExposesSecretToken(url: string): boolean {
     try {
       pathname = new URL(url).pathname;
     } catch {
-      return /\/(kid|join)\/[^/?#\[]+/.test(url);
+      return /\/(?:(?:kid|join)\/[^/?#\[]+|api\/ics\/[^/?#\[]+)/.test(url);
     }
   } else if (url.startsWith("/")) {
     const queryIndex = url.indexOf("?");
