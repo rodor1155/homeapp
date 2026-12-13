@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { validateKidHouseRequestInput } from "@/lib/ask-home";
 import { isValidKidViewToken } from "@/lib/kid-view";
 import { takeToken } from "@/lib/rate-limit";
@@ -13,9 +14,31 @@ export type KidAskState =
 const ASK_LIMIT = 5;
 const ASK_WINDOW_MS = 60 * 60 * 1000;
 
-function friendlyKidRpcError(message: string): string {
+/** @visibleForTesting */
+export function clientIpFromHeaders(headerList: Headers): string {
+  const forwarded = headerList.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = headerList.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  return "unknown";
+}
+
+const RATE_LIMIT_MESSAGE =
+  "You’ve sent a few asks already this hour. Wait a bit, then try again.";
+
+/** @visibleForTesting */
+export function friendlyKidRpcError(message: string): string {
   if (message.includes("Invalid link")) {
     return "This link isn’t working. Ask a grown-up to share a fresh one.";
+  }
+  if (message.includes("Rate limit reached")) {
+    return RATE_LIMIT_MESSAGE;
+  }
+  if (message.includes("Asks are paused")) {
+    return "Asks are paused on this link. Ask a grown-up to turn them back on.";
   }
   if (message.includes("too long")) {
     return message;
@@ -35,16 +58,25 @@ export async function submitKidHouseRequest(
     return { error: "This link isn’t valid." };
   }
 
+  const headerList = await headers();
+  const clientIp = clientIpFromHeaders(headerList);
+
+  if (
+    !takeToken(`kid-ask:ip:${clientIp}`, {
+      limit: ASK_LIMIT,
+      windowMs: ASK_WINDOW_MS,
+    })
+  ) {
+    return { error: RATE_LIMIT_MESSAGE };
+  }
+
   if (
     !takeToken(`kid-ask:${token}`, {
       limit: ASK_LIMIT,
       windowMs: ASK_WINDOW_MS,
     })
   ) {
-    return {
-      error:
-        "You’ve sent a few asks already this hour. Wait a bit, then try again.",
-    };
+    return { error: RATE_LIMIT_MESSAGE };
   }
 
   const parsed = validateKidHouseRequestInput({
