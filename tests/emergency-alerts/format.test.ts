@@ -35,7 +35,7 @@ describe("forecastDayLabel", () => {
 });
 
 describe("forecastHourDate", () => {
-  it("treats offset-less Open-Meteo hours as UTC", () => {
+  it("treats offset-less forecast hours as UTC", () => {
     const date = forecastHourDate("2026-12-17T14:00");
     expect(date?.toISOString()).toBe("2026-12-17T14:00:00.000Z");
     expect(forecastHourDate("junk")).toBeNull();

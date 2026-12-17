@@ -8,7 +8,7 @@ import type { ForecastResult } from "@/lib/emergency-alerts/types";
 import { queryActiveMembership } from "@/lib/household";
 import { createClient } from "@/lib/supabase-server";
 
-// Fetches the commercial Open-Meteo forecast, so it runs on Node only.
+// Fetches Apple WeatherKit forecast (ES256 JWT), so it runs on Node only.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -16,8 +16,8 @@ export const dynamic = "force-dynamic";
    existing paid household before any cache, rate-limit or fetch, then a
    per-user throttle and a shared one-hour cache keyed by the canonical area —
    every household looking at the same area reuses one forecast rather than
-   each calling the metered commercial endpoint. The key itself never leaves
-   the server. The area is canonicalised before the cache key; an unknown area
+   each calling WeatherKit. Credentials never leave the server. The area is
+   canonicalised before the cache key; an unknown area
    is rejected, never silently served as London. */
 
 const RATE_LIMIT = 20;

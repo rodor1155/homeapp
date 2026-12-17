@@ -6,7 +6,9 @@ describe("assertAllowedUrl", () => {
     expect(() => assertAllowedUrl("https://www.metoffice.gov.uk/x")).not.toThrow();
     expect(() => assertAllowedUrl("https://environment.data.gov.uk/x")).not.toThrow();
     expect(() => assertAllowedUrl("https://www.gov.uk/x")).not.toThrow();
-    expect(() => assertAllowedUrl("https://customer-api.open-meteo.com/v1/forecast")).not.toThrow();
+    expect(() =>
+      assertAllowedUrl("https://weatherkit.apple.com/api/v1/weather/en-GB/51.5/-0.1"),
+    ).not.toThrow();
     expect(() => assertAllowedUrl("https://data.elexon.co.uk/bmrs/api/v1/system/frequency")).not.toThrow();
   });
 

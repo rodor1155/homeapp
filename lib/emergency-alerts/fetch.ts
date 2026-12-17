@@ -20,7 +20,7 @@ const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   "www.metoffice.gov.uk",
   "environment.data.gov.uk",
   "www.gov.uk",
-  "customer-api.open-meteo.com",
+  "weatherkit.apple.com",
   "data.elexon.co.uk",
 ]);
 

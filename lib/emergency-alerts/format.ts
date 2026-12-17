@@ -62,8 +62,8 @@ export function formatWeekday(iso: string): string {
 }
 
 /**
- * Forecast hours arrive from Open-Meteo as "2026-12-17T00:00" in UTC (we ask
- * for `timezone=UTC`). Parse them as UTC and render the clock in Europe/London
+ * Forecast hours may arrive as ISO timestamps (often with a Z suffix from
+ * WeatherKit). Parse offset-less values as UTC and render the clock in Europe/London
  * so daylight saving is applied correctly — never shift them as naive local
  * time.
  */
