@@ -43,22 +43,23 @@ eligible. Consequences to accept and document:
 - A customer who already redeemed the old 7-day yearly trial will **not** see
   the new one-month trial on either product. Do not promise them one.
 - The web (Stripe) is the reverse: our server decides eligibility (first
-  subscription ever, across both intervals). The two surfaces intentionally
-  differ — Apple's native storefront drives its own.
+  subscription ever, across Stripe *and* the App Store, on both intervals).
+  The two surfaces intentionally differ — Apple's native storefront drives its
+  own.
 
 ## 3. Native follow-up (required before launch)
 
-- The iOS `HearthStore` plugin must expose the active product's StoreKit
-  introductory offer (`SubscriptionInfo.IntroductoryOffer`: `paymentMode`,
-  `period` unit/value, `numberOfPeriods`) to the shared layer.
-- Any Hearth text about a native trial must go through
-  `lib/native-offer.ts` — `isFirstMonthFreeTrial()` gates the "first month
-  free" wording, `nativeIntroOfferCopy()` builds the sentence. Both are tested
-  (`tests/appstore/native-offer.test.ts`). Until StoreKit returns a one-month
-  free trial, the app must not say "first month free" — today it correctly
-  says nothing.
-- The native paywall itself (StoreKit's sheet) needs no change: it renders the
-  offer Apple supplies.
+- Eligibility on the iPhone is decided by StoreKit alone: Apple shows the
+  introductory offer only to accounts it deems eligible, and the native
+  paywall (StoreKit's own sheet) renders whatever Apple supplies. The server
+  must not decide, promise, or describe a native trial — there is no shared
+  offer-copy module to keep in step, because StoreKit *is* the source of
+  truth. Any "first month free" text in the native app must be driven directly
+  from `SubscriptionInfo.IntroductoryOffer` for the active product; until that
+  metadata reports a one-month free trial, the app must not say "first month
+  free".
+- The native paywall itself needs no code change: it renders the offer Apple
+  supplies.
 
 ## 4. Sandbox tests
 
@@ -89,10 +90,15 @@ reset in StoreKit ▸ Sandbox ▸ Account).
 
 - [ ] First-ever Stripe checkout (monthly and yearly) carries
       `subscription_data.trial_end` one calendar month out; a resubscribe after
-      cancel carries no trial.
+      cancel, or a household that previously subscribed through Apple, carries
+      no trial.
 - [ ] A stale/open checkout session from before this deploy is **not** reused
       (its `metadata.trial_offer` is absent, so the offer-scoped lookup skips
       it and the idempotency key differs).
+- [ ] A household with an active App Store subscription (trial, grace period,
+      or a cancellation still in term) is refused web checkout with a conflict —
+      it cannot open or reuse a Stripe session and pay twice. A failed App
+      Store read also refuses checkout rather than opening one blind.
 
 ## 7. Risks
 
@@ -102,6 +108,18 @@ reset in StoreKit ▸ Sandbox ▸ Account).
   product; support copy must not over-promise.
 - The permanent free tier (one person, five renewals) is unchanged and separate
   from this trial — no one is auto-enrolled into the paid plan.
+
+### Residual native risks (accepted, to watch)
+
+- The web gate stops a household that already pays Apple from starting a new
+  Stripe checkout. The reverse is not yet enforced: `POST /api/appstore/transactions`
+  does not refuse a purchase when Stripe is already paying for the household, so
+  an owner could still pay on both surfaces by subscribing on each separately.
+- The Apple check reads `app_store_subscriptions` at request time. A purchase
+  confirmed on-device that has not yet been posted to
+  `/api/appstore/transactions` (or a notification not yet written) is invisible
+  to the gate, so the web gate is "as early as possible", not a transaction-level
+  lock. Fully closing that race needs a DB constraint across the two providers.
 
 ## Decisions to record before going live
 

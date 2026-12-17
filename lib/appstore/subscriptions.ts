@@ -146,32 +146,34 @@ export async function applySubscriptionEvent(
 }
 
 /**
+ * All of a household's App Store subscription rows. This is the one place the
+ * table is read, and it fails closed: a read error (including the table not
+ * existing yet) throws, so a caller that cannot afford to guess can refuse
+ * rather than proceeding as if there were no subscription.
+ */
+export async function loadAppStoreSubscriptions(
+  householdId: string
+): Promise<AppStoreSubscriptionRow[]> {
+  const { data, error } = await createAdminClient()
+    .from("app_store_subscriptions")
+    .select(SELECT)
+    .eq("household_id", householdId);
+  if (error) {
+    throw new Error(`[appstore] could not read subscriptions: ${error.message}`);
+  }
+  return (data as AppStoreSubscriptionRow[] | null) ?? [];
+}
+
+/**
  * The household's App Store subscription that is paying right now, if any —
- * the one whose access runs longest. A read failure (including the table not
- * existing yet) reads as "none" rather than breaking the page.
+ * the one whose access runs longest. A trial, a billing-grace period, or a
+ * cancellation still inside its paid term all count as active. Throws on a
+ * read error so checkout can fail closed rather than risk a double sale.
  */
 export async function loadActiveAppStoreSubscription(
   householdId: string
 ): Promise<AppStoreSubscriptionRow | null> {
-  let rows: AppStoreSubscriptionRow[] = [];
-  try {
-    const { data, error } = await createAdminClient()
-      .from("app_store_subscriptions")
-      .select(SELECT)
-      .eq("household_id", householdId);
-    if (error) {
-      console.warn("[appstore] could not read subscriptions", error.message);
-      return null;
-    }
-    rows = (data as AppStoreSubscriptionRow[] | null) ?? [];
-  } catch (error) {
-    console.warn(
-      "[appstore] could not read subscriptions",
-      error instanceof Error ? error.message : error
-    );
-    return null;
-  }
-
+  const rows = await loadAppStoreSubscriptions(householdId);
   const now = new Date();
   const countSandbox = appStoreCountsSandboxEntitlements();
   return (
@@ -184,4 +186,19 @@ export async function loadActiveAppStoreSubscription(
       .sort((a, b) => (accessEndsAt(b) ?? 0) - (accessEndsAt(a) ?? 0))[0] ??
     null
   );
+}
+
+/**
+ * Whether the household has ever had an App Store subscription — including a
+ * cancelled, expired or refunded one. Used for trial eligibility, so a
+ * household that already used its App Store intro offer (or any Apple
+ * subscription) is never promised a second free month on the web. Throws on a
+ * read error, like `loadActiveAppStoreSubscription`.
+ */
+export async function hasAnyAppStoreSubscription(
+  householdId: string
+): Promise<boolean> {
+  const rows = await loadAppStoreSubscriptions(householdId);
+  const countSandbox = appStoreCountsSandboxEntitlements();
+  return rows.some((row) => countSandbox || row.environment === "Production");
 }

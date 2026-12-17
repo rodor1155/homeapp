@@ -179,6 +179,11 @@ vi.mock("@/lib/billing", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/appstore/subscriptions", () => ({
+  loadActiveAppStoreSubscription: vi.fn().mockResolvedValue(null),
+  hasAnyAppStoreSubscription: vi.fn().mockResolvedValue(false),
+}));
+
 function postCheckout() {
   return POST(
     new Request("https://homeapp.test/api/stripe/checkout", {

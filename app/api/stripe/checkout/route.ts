@@ -1,5 +1,6 @@
 import {
   CHECKOUT_ALREADY_SUBSCRIBED,
+  CHECKOUT_APPLE_COVERED,
   createStripeClient,
   checkoutCreateIdempotencyExtra,
   findCheckoutSessionsForPrice,
@@ -22,6 +23,10 @@ import {
   type BillingInterval,
   type TrialOffer,
 } from "@/lib/billing";
+import {
+  hasAnyAppStoreSubscription,
+  loadActiveAppStoreSubscription,
+} from "@/lib/appstore/subscriptions";
 import { loadHouseholdContext, queryActiveMembership } from "@/lib/household";
 import {
   isNativeShellRequest,
@@ -89,6 +94,16 @@ export async function POST(request: Request) {
       return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
     }
 
+    // Strict household-wide App Store gate: if the household is already
+    // covered by Apple — a free trial, a billing-grace period, or a
+    // cancellation still inside its paid term — refuse to open *or reuse* a
+    // Stripe checkout so no one can pay twice. A read error throws and fails
+    // the request closed (the catch below), never opening checkout blind.
+    const appleSubscription = await loadActiveAppStoreSubscription(household.id);
+    if (appleSubscription) {
+      return Response.json({ error: CHECKOUT_APPLE_COVERED }, { status: 409 });
+    }
+
     const stripe = createStripeClient();
     let customerId = existing?.stripe_customer_id ?? null;
 
@@ -135,11 +150,13 @@ export async function POST(request: Request) {
     }
 
     // One calendar month free, on either interval, but only the first time a
-    // household subscribes — a cancelled or expired subscription keeps it
+    // household subscribes anywhere — a cancelled or expired Stripe
+    // subscription, or any previous App Store subscription, keeps it
     // ineligible, exactly as on the App Store, so the offer cannot repeat.
     const everSubscribed =
       !isFirstCheckoutTrialEligible(existing) ||
-      (await hasAnyStripeSubscription(stripe, customerId));
+      (await hasAnyStripeSubscription(stripe, customerId)) ||
+      (await hasAnyAppStoreSubscription(household.id));
     const offer: TrialOffer = everSubscribed ? NO_TRIAL_OFFER : FIRST_MONTH_TRIAL_OFFER;
 
     const { open: reusable, latest } = await findCheckoutSessionsForPrice(

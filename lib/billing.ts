@@ -212,6 +212,10 @@ export function isStaleStripeEvent(
 export const CHECKOUT_ALREADY_SUBSCRIBED =
   "This household already has an active subscription. Use Manage billing below to change your plan or payment method.";
 
+/** Shown when the household is already covered by an App Store subscription. */
+export const CHECKOUT_APPLE_COVERED =
+  "This household is already subscribed through the App Store. Manage or cancel it in your Apple Account subscriptions — you do not need to pay twice.";
+
 /** Which offer a checkout session carries. Recorded on the session's metadata so
    a stale session minted under a previous offer is never reused. */
 export type TrialOffer = "first_month_free" | "none";
@@ -232,14 +236,18 @@ export function isFirstCheckoutTrialEligible(
   return !existing?.stripe_subscription_id;
 }
 
-/** Any subscription at all on the customer — including a cancelled or expired
-   one — so a resubscriber whose row lost its reference is not promised a second
-   free month. */
+/** Any subscription at all on the customer — `status: "all"` so a cancelled,
+   ended or expired subscription also counts, and a resubscriber whose row lost
+   its reference is not promised a second free month. */
 export async function hasAnyStripeSubscription(
   stripe: Stripe,
   customerId: string
 ): Promise<boolean> {
-  const page = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
+  const page = await stripe.subscriptions.list({
+    customer: customerId,
+    status: "all",
+    limit: 1,
+  });
   return page.data.length > 0;
 }
 
@@ -387,7 +395,18 @@ export async function getEntitlements(
     if (isStripeRowEntitled(subscription)) return paid("stripe");
   }
 
-  const appStore = await loadActiveAppStoreSubscription(householdId);
+  let appStore: Awaited<ReturnType<typeof loadActiveAppStoreSubscription>> = null;
+  try {
+    appStore = await loadActiveAppStoreSubscription(householdId);
+  } catch (error) {
+    // Fail closed: without a confirmed App Store subscription the household
+    // is not paid, so a read error must never grant paid access.
+    console.warn(
+      "[billing] could not read the App Store subscription",
+      error instanceof Error ? error.message : error
+    );
+    appStore = null;
+  }
   if (appStore) {
     const endsAt = accessEndsAt(appStore);
     return paid("app_store", {

@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   FIRST_MONTH_TRIAL_OFFER,
+  hasAnyStripeSubscription,
   isFirstCheckoutTrialEligible,
   NO_TRIAL_OFFER,
   trialForCheckout,
@@ -74,5 +75,32 @@ describe("trialForCheckout", () => {
 
   it("offers no trial to an ineligible household", () => {
     expect(trialForCheckout(NO_TRIAL_OFFER)).toEqual({});
+  });
+});
+
+describe("hasAnyStripeSubscription", () => {
+  it("lists with status 'all' so a cancelled subscription still counts", async () => {
+    const list = vi.fn().mockResolvedValue({
+      data: [{ id: "sub_canceled", status: "canceled" }],
+    });
+    const stripe = {
+      subscriptions: { list },
+    } as unknown as Parameters<typeof hasAnyStripeSubscription>[0];
+
+    expect(await hasAnyStripeSubscription(stripe, "cus_1")).toBe(true);
+    expect(list).toHaveBeenCalledWith({
+      customer: "cus_1",
+      status: "all",
+      limit: 1,
+    });
+  });
+
+  it("is false when the customer has no subscriptions at all", async () => {
+    const list = vi.fn().mockResolvedValue({ data: [] });
+    const stripe = {
+      subscriptions: { list },
+    } as unknown as Parameters<typeof hasAnyStripeSubscription>[0];
+
+    expect(await hasAnyStripeSubscription(stripe, "cus_1")).toBe(false);
   });
 });
