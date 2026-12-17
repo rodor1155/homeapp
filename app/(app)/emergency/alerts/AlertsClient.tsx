@@ -24,6 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Card, Field } from "@/components/ui";
+import { usePaywall } from "@/components/PlanProvider";
 import { changedSince, buildSnapshot, type SnapshotMap } from "@/lib/emergency-alerts/change-detection";
 import { formatUkDayClock, forecastClock, forecastDayLabel } from "@/lib/emergency-alerts/format";
 import {
@@ -427,6 +428,57 @@ function ForecastCard({ forecast }: { forecast: ForecastResult | null }) {
   );
 }
 
+/* Immediate safety guidance and official links are kept in every state —
+   including when the paid tools are locked — so no one is ever left without
+   the emergency services. */
+function OfficialServicesCard() {
+  return (
+    <Card title="Official services" tone="accent">
+      <p className="text-sm text-ink-soft">
+        If someone is in danger, call <strong className="text-ink">999</strong> now.
+        This page is for getting ready, not a substitute for the emergency services.
+      </p>
+      <ul className="mt-2 flex flex-col gap-1 text-sm text-ink-soft">
+        <li>Power cut — call <strong className="tnum text-ink">105</strong>.</li>
+        <li>Health advice — call <strong className="tnum text-ink">111</strong>.</li>
+        <li>
+          Flooding —{" "}
+          <a
+            href="https://check-for-flooding.service.gov.uk/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-action"
+          >
+            check-for-flooding.service.gov.uk
+          </a>
+          .
+        </li>
+      </ul>
+    </Card>
+  );
+}
+
+function UpgradeCard({ onSeePlans }: { onSeePlans: () => void }) {
+  return (
+    <Card>
+      <div className="empty-state">
+        <Siren size={22} strokeWidth={1.8} className="text-ink-soft" aria-hidden />
+        <p className="empty-state-title">Live alerts are part of Hearth Household</p>
+        <p className="empty-state-body">
+          Live weather, flood and emergency alerts plus the 48-hour forecast
+          need a Hearth Household subscription.
+        </p>
+        <button type="button" className="btn mt-2" onClick={onSeePlans}>
+          See plans
+        </button>
+        <p className="margin-note mt-2">
+          You can also manage or restore your subscription in Settings.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 export default function AlertsClient({ householdName }: Props) {
   const [areaId, setAreaId] = useState<string>("london");
   const [payload, setPayload] = useState<AlertsPayload | null>(null);
@@ -434,8 +486,10 @@ export default function AlertsClient({ householdName }: Props) {
   const [changed, setChanged] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const areaReady = useRef(false);
+  const openPaywall = usePaywall();
 
   const areaLabel = useMemo(
     () => UK_LOCATIONS.find((loc) => loc.id === areaId)?.label ?? "",
@@ -449,6 +503,7 @@ export default function AlertsClient({ householdName }: Props) {
 
     setLoading(true);
     setError(null);
+    setBlocked(false);
 
     try {
       const [alerts, nextForecast] = await Promise.all([
@@ -468,6 +523,15 @@ export default function AlertsClient({ householdName }: Props) {
       setLoading(false);
     } catch (err) {
       if (controller.signal.aborted) return;
+      // The paid gate: neither feed is fetched for a household without an
+      // active paid/trial subscription, so both endpoints answer 402 together.
+      if ((err as Error)?.message === "HTTP 402") {
+        setPayload(null);
+        setForecast(null);
+        setBlocked(true);
+        setLoading(false);
+        return;
+      }
       setError(
         (err as Error)?.message === "HTTP 429"
           ? "We've hit the refresh limit — give it a minute and try again."
@@ -493,7 +557,8 @@ export default function AlertsClient({ householdName }: Props) {
     } catch {
       // Storage unavailable — the choice just won't persist.
     }
-    void load(id);
+    // The paid tools are locked — don't fetch just to be answered 402 again.
+    if (!blocked) void load(id);
   }
 
   return (
@@ -541,72 +606,57 @@ export default function AlertsClient({ householdName }: Props) {
         </p>
       </Card>
 
-      {loading && !payload ? (
-        <div className="empty-state" role="status">
-          <RefreshCw size={22} strokeWidth={1.8} className="animate-spin text-ink-soft" aria-hidden />
-          <p className="empty-state-body">Checking live sources for {areaLabel}…</p>
-        </div>
-      ) : null}
-
-      {error && !payload ? (
-        <Card>
-          <div className="empty-state">
-            <p className="empty-state-title">We couldn&rsquo;t load alerts</p>
-            <p className="empty-state-body">{error}</p>
-            <button type="button" className="btn mt-2" onClick={() => void load(areaId)}>
-              <RefreshCw size={17} strokeWidth={2} aria-hidden />
-              Try again
-            </button>
-            <p className="margin-note mt-2">
-              The emergency services are still reachable on 999. For a power cut
-              call 105, for health advice 111.
-            </p>
-          </div>
-        </Card>
-      ) : null}
-
-      {payload ? (
+      {blocked ? (
+        <UpgradeCard onSeePlans={() => void openPaywall()} />
+      ) : (
         <>
-          <ForecastCard forecast={forecast} />
+          {loading && !payload ? (
+            <div className="empty-state" role="status">
+              <RefreshCw size={22} strokeWidth={1.8} className="animate-spin text-ink-soft" aria-hidden />
+              <p className="empty-state-body">Checking live sources for {areaLabel}…</p>
+            </div>
+          ) : null}
 
-          <Card title="Official services" tone="accent">
-            <p className="text-sm text-ink-soft">
-              If someone is in danger, call <strong className="text-ink">999</strong> now.
-              This page is for getting ready, not a substitute for the emergency services.
-            </p>
-            <ul className="mt-2 flex flex-col gap-1 text-sm text-ink-soft">
-              <li>Power cut — call <strong className="tnum text-ink">105</strong>.</li>
-              <li>Health advice — call <strong className="tnum text-ink">111</strong>.</li>
-              <li>
-                Flooding —{" "}
-                <a
-                  href="https://check-for-flooding.service.gov.uk/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-action"
-                >
-                  check-for-flooding.service.gov.uk
-                </a>
-                .
-              </li>
-            </ul>
-          </Card>
+          {error && !payload ? (
+            <Card>
+              <div className="empty-state">
+                <p className="empty-state-title">We couldn&rsquo;t load alerts</p>
+                <p className="empty-state-body">{error}</p>
+                <button type="button" className="btn mt-2" onClick={() => void load(areaId)}>
+                  <RefreshCw size={17} strokeWidth={2} aria-hidden />
+                  Try again
+                </button>
+                <p className="margin-note mt-2">
+                  The emergency services are still reachable on 999. For a power cut
+                  call 105, for health advice 111.
+                </p>
+              </div>
+            </Card>
+          ) : null}
 
-          <div className="flex flex-col gap-4">
-            {payload.sources.map((source) => (
-              <SourceCard key={source.id} source={source} changedAt={changed[source.id]} />
-            ))}
-          </div>
+          {payload ? (
+            <>
+              <ForecastCard forecast={forecast} />
 
-          <p className="px-1 text-center text-xs text-ink-faint">
-            Data from the Met Office, the Environment Agency, SEPA, Natural
-            Resources Wales, nidirect, UKHSA, GOV.UK and Elexon — each source is
-            timestamped and attributed. A &ldquo;changed&rdquo; note means a source
-            differs from your last look. The grid frequency is informational and
-            is not a signal for local power cuts.
-          </p>
+              <div className="flex flex-col gap-4">
+                {payload.sources.map((source) => (
+                  <SourceCard key={source.id} source={source} changedAt={changed[source.id]} />
+                ))}
+              </div>
+
+              <p className="px-1 text-center text-xs text-ink-faint">
+                Data from the Met Office, the Environment Agency, SEPA, Natural
+                Resources Wales, nidirect, UKHSA, GOV.UK and Elexon — each source is
+                timestamped and attributed. A &ldquo;changed&rdquo; note means a source
+                differs from your last look. The grid frequency is informational and
+                is not a signal for local power cuts.
+              </p>
+            </>
+          ) : null}
         </>
-      ) : null}
+      )}
+
+      <OfficialServicesCard />
     </div>
   );
 }
