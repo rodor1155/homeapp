@@ -1,0 +1,52 @@
+import { NextResponse } from "next/server";
+import { cacheGet, cacheSet, takeToken } from "@/lib/rate-limit";
+import { loadAlerts } from "@/lib/emergency-alerts/sources";
+import type { AlertsPayload } from "@/lib/emergency-alerts/types";
+import { createClient } from "@/lib/supabase-server";
+
+// Fetches several official feeds, so it runs on Node and never on the cache.
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/* Live alerts for an area. Signed-in only (the upstream calls are metered), a
+   per-user throttle, and a short shared cache per rounded area blunt repeat
+   hits. Every source is fetched independently inside loadAlerts, so one feed
+   failing never blanks the rest. */
+
+const RATE_LIMIT = 30;
+const RATE_WINDOW_MS = 60_000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+export async function GET(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  }
+
+  const area = new URL(request.url).searchParams.get("area") ?? "";
+
+  const cacheKey = `emergency-alerts:${area.toLowerCase()}`;
+  const cached = cacheGet<AlertsPayload>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached);
+  }
+
+  if (
+    !takeToken(`emergency-alerts:user:${user.id}`, {
+      limit: RATE_LIMIT,
+      windowMs: RATE_WINDOW_MS,
+    })
+  ) {
+    return NextResponse.json(
+      { error: "That's enough refreshes for now — try again in a minute." },
+      { status: 429 },
+    );
+  }
+
+  const payload = await loadAlerts(area);
+  cacheSet(cacheKey, payload, CACHE_TTL_MS);
+  return NextResponse.json(payload);
+}

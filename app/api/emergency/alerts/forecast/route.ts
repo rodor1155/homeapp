@@ -1,0 +1,59 @@
+import { NextResponse } from "next/server";
+import { cacheGet, cacheSet, takeToken } from "@/lib/rate-limit";
+import { loadForecast } from "@/lib/emergency-alerts/forecast";
+import { locationById } from "@/lib/emergency-alerts/locations";
+import type { ForecastResult } from "@/lib/emergency-alerts/types";
+import { createClient } from "@/lib/supabase-server";
+
+// Fetches the commercial Open-Meteo forecast, so it runs on Node only.
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/* 48-hour local forecast for a coarse area. Signed-in only, per-user
+   throttle, and a shared one-hour cache keyed by the rounded area — every
+   household looking at the same area reuses one forecast rather than each
+   calling the metered commercial endpoint. The key itself never leaves the
+   server. */
+
+const RATE_LIMIT = 20;
+const RATE_WINDOW_MS = 60_000;
+const CACHE_TTL_MS = 60 * 60 * 1000; // at least an hour, per the spec
+
+export async function GET(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  }
+
+  const area = new URL(request.url).searchParams.get("area") ?? "";
+  const location = locationById(area);
+
+  const cacheKey = `emergency-forecast:${location.id}`;
+  const cached = cacheGet<ForecastResult>(cacheKey);
+  if (cached) {
+    return NextResponse.json(cached);
+  }
+
+  if (
+    !takeToken(`emergency-forecast:user:${user.id}`, {
+      limit: RATE_LIMIT,
+      windowMs: RATE_WINDOW_MS,
+    })
+  ) {
+    return NextResponse.json(
+      { error: "That's enough refreshes for now — try again in a minute." },
+      { status: 429 },
+    );
+  }
+
+  const result = await loadForecast(location);
+  // Cache the ok and unconfigured states too (the absence of a key is stable
+  // for a given deployment), but never a transient provider failure.
+  if (result.status !== "unavailable") {
+    cacheSet(cacheKey, result, CACHE_TTL_MS);
+  }
+  return NextResponse.json(result);
+}
