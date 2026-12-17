@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cacheGet, cacheSet, takeToken } from "@/lib/rate-limit";
 import { loadForecast } from "@/lib/emergency-alerts/forecast";
-import { locationById } from "@/lib/emergency-alerts/locations";
+import { DEFAULT_LOCATION_ID, locationById, locationByIdStrict } from "@/lib/emergency-alerts/locations";
 import type { ForecastResult } from "@/lib/emergency-alerts/types";
 import { createClient } from "@/lib/supabase-server";
 
@@ -10,10 +10,11 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /* 48-hour local forecast for a coarse area. Signed-in only, per-user
-   throttle, and a shared one-hour cache keyed by the rounded area — every
+   throttle, and a shared one-hour cache keyed by the canonical area — every
    household looking at the same area reuses one forecast rather than each
    calling the metered commercial endpoint. The key itself never leaves the
-   server. */
+   server. The area is canonicalised before the cache key; an unknown area is
+   rejected, never silently served as London. */
 
 const RATE_LIMIT = 20;
 const RATE_WINDOW_MS = 60_000;
@@ -28,8 +29,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Sign in first." }, { status: 401 });
   }
 
-  const area = new URL(request.url).searchParams.get("area") ?? "";
-  const location = locationById(area);
+  const rawArea = new URL(request.url).searchParams.get("area");
+  const location = rawArea
+    ? locationByIdStrict(rawArea)
+    : locationById(DEFAULT_LOCATION_ID);
+  if (!location) {
+    return NextResponse.json({ error: "Unknown area." }, { status: 400 });
+  }
 
   const cacheKey = `emergency-forecast:${location.id}`;
   const cached = cacheGet<ForecastResult>(cacheKey);

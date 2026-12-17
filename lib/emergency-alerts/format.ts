@@ -62,20 +62,54 @@ export function formatWeekday(iso: string): string {
 }
 
 /**
- * Forecast hours arrive from Open-Meteo as "2026-12-17T00:00" in the area's
- * local time (no offset). Format the clock part directly so we never shift it
- * across a timezone boundary.
+ * Forecast hours arrive from Open-Meteo as "2026-12-17T00:00" in UTC (we ask
+ * for `timezone=UTC`). Parse them as UTC and render the clock in Europe/London
+ * so daylight saving is applied correctly — never shift them as naive local
+ * time.
  */
-export function forecastClock(time: string): string {
-  const match = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.exec(time);
-  return match ? match[1] : time;
+export function forecastHourDate(time: string): Date | null {
+  const hasZone = /Z$|[+-]\d{2}:?\d{2}$/.test(time);
+  const date = new Date(hasZone ? time : `${time}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** "Wed 17 Dec" for a forecast hour, from its date part. */
-export function forecastDayLabel(time: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(time);
-  if (!match) return time;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+/** "14:05" in Europe/London for a UTC forecast hour. */
+export function forecastClock(time: string): string {
+  const date = forecastHourDate(time);
+  if (!date) return time;
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Europe/London",
+  }).format(date);
+}
+
+/** The Europe/London calendar day ("2026-12-17") a UTC forecast hour falls on. */
+export function forecastDayKey(time: string): string {
+  const date = forecastHourDate(time);
+  if (!date) return time.slice(0, 10);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Europe/London",
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** "Wed 17 Dec" for a Europe/London forecast day key ("2026-12-17"). */
+export function forecastDayLabel(dayKey: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dayKey);
+  if (!match) return dayKey;
+  // Noon avoids any UTC shift when reading the date back as a plain day.
+  const date = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    12,
+  );
   return new Intl.DateTimeFormat("en-GB", {
     weekday: "short",
     day: "numeric",

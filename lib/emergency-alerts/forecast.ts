@@ -115,8 +115,10 @@ export function forecastUrl(location: UkLocation, apiKey: string | undefined): s
     latitude: location.latitude.toFixed(1),
     longitude: location.longitude.toFixed(1),
     hourly: FORECAST_HOURLY_VARIABLES.join(","),
-    forecast_days: "2",
-    timezone: "Europe/London",
+    // Next 48 hours from the current time (not "2 days from midnight").
+    forecast_hours: String(FORECAST_HOURS),
+    // Hours arrive in UTC; the client renders them in Europe/London (inc. DST).
+    timezone: "UTC",
   });
   if (apiKey) params.set("apikey", apiKey);
   return `${OPEN_METEO_FORECAST_URL}?${params.toString()}`;

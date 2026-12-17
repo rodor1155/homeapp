@@ -61,6 +61,14 @@ describe("forecastUrl", () => {
     expect(params.get("apikey")).toBe("secret-key");
   });
 
+  it("requests the next 48 hours as UTC, never a midnight-aligned day window", () => {
+    const url = forecastUrl(loc, "secret-key");
+    const params = new URL(url).searchParams;
+    expect(params.get("forecast_hours")).toBe("48");
+    expect(params.has("forecast_days")).toBe(false);
+    expect(params.get("timezone")).toBe("UTC");
+  });
+
   it("omits the key from the URL when none is set", () => {
     const url = forecastUrl(loc, undefined);
     expect(new URL(url).searchParams.has("apikey")).toBe(false);

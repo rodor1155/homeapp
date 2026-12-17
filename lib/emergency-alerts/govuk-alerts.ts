@@ -109,11 +109,16 @@ function isRecent(iso: string, now: Date = new Date()): boolean {
   return now.getTime() - date.getTime() < 14 * 24 * 3_600_000;
 }
 
+/** A GOV.UK Atom body has a `<feed>` root; an HTML error page does not. */
+function looksLikeAtomFeed(body: string): boolean {
+  return /<\s*feed(?:\s|>)/i.test(body);
+}
+
 export async function loadGovUkAlerts(fetchImpl?: FetchFn): Promise<SourceResult> {
   const fetchedAt = nowIso();
   const result = await httpGet(GOVUK_ALERTS_FEED_URL, { fetchImpl });
 
-  if (!result.ok) {
+  if (!result.ok || !looksLikeAtomFeed(result.body)) {
     return {
       id: "govuk-alerts",
       label: "Emergency alerts",
@@ -138,7 +143,7 @@ export async function loadGovUkAlerts(fetchImpl?: FetchFn): Promise<SourceResult
     label: "Emergency alerts",
     provider: "GOV.UK",
     attributionUrl: GOVUK_ALERTS_PAGE,
-    status: "clear",
+    status: items.length > 0 ? "active" : "clear",
     fetchedAt,
     message:
       items.length === 0

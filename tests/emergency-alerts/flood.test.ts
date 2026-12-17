@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  FLOOD_NEARBY_RADIUS_KM,
   loadFloodEngland,
+  loadFloodNearby,
   loadFloodNi,
   loadFloodScotland,
   loadFloodWales,
   parseEaFloods,
 } from "@/lib/emergency-alerts/flood";
+import { locationById } from "@/lib/emergency-alerts/locations";
 
 const EA_JSON = JSON.stringify({
   items: [
@@ -48,25 +51,35 @@ const EA_JSON = JSON.stringify({
 
 describe("parseEaFloods", () => {
   it("maps levels 1–3 to severities, counts level 4 as cleared, and sorts", () => {
-    const { items, clearedCount } = parseEaFloods(EA_JSON);
-    expect(clearedCount).toBe(1);
-    expect(items).toHaveLength(3);
-    expect(items[0].severity).toBe("severe");
-    expect(items[0].headline).toBe("Severe Flood Warning");
-    expect(items[0].area).toContain("River Test");
-    expect(items[0].area).toContain("Hampshire");
-    expect(items[0].link).toContain("check-for-flooding");
+    const parsed = parseEaFloods(EA_JSON);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.clearedCount).toBe(1);
+    expect(parsed.items).toHaveLength(3);
+    expect(parsed.items[0].severity).toBe("severe");
+    expect(parsed.items[0].headline).toBe("Severe Flood Warning");
+    expect(parsed.items[0].area).toContain("River Test");
+    expect(parsed.items[0].area).toContain("Hampshire");
+    expect(parsed.items[0].link).toContain("check-for-flooding");
   });
 
   it("ignores unrecognised levels", () => {
-    const { items } = parseEaFloods(
+    const parsed = parseEaFloods(
       JSON.stringify({ items: [{ description: "X", severityLevel: 9 }] }),
     );
-    expect(items).toHaveLength(0);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.items).toHaveLength(0);
   });
 
-  it("returns empty on malformed JSON", () => {
-    expect(parseEaFloods("not json").items).toHaveLength(0);
+  it("reports malformed JSON and missing items as failures, not clear", () => {
+    expect(parseEaFloods("not json")).toEqual({
+      ok: false,
+      reason: "malformed-json",
+    });
+    expect(parseEaFloods(JSON.stringify({ nope: true }))).toEqual({
+      ok: false,
+      reason: "missing-items",
+    });
   });
 });
 
@@ -91,12 +104,57 @@ describe("loadFloodEngland", () => {
     expect(result.message).toContain("recently lifted");
   });
 
+  it("reports active when warnings are in force", async () => {
+    const result = await loadFloodEngland(
+      vi.fn().mockResolvedValue(new Response(EA_JSON, { status: 200 })),
+    );
+    expect(result.status).toBe("active");
+    expect(result.items).toHaveLength(3);
+  });
+
   it("reports unavailable when the API fails", async () => {
     const result = await loadFloodEngland(
       vi.fn().mockResolvedValue(new Response("", { status: 500 })),
     );
     expect(result.status).toBe("unavailable");
     expect(result.fallbackUrl).toContain("check-for-flooding");
+  });
+
+  it("reports unavailable (not clear) on malformed JSON", async () => {
+    const result = await loadFloodEngland(
+      vi.fn().mockResolvedValue(new Response("not json", { status: 200 })),
+    );
+    expect(result.status).toBe("unavailable");
+    expect(result.items).toHaveLength(0);
+  });
+});
+
+describe("loadFloodNearby", () => {
+  it("scopes the EA query to the area radius and labels the radius", async () => {
+    let requested = "";
+    const fetch = vi.fn().mockImplementation((url: string) => {
+      requested = url;
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [] }), { status: 200 }),
+      );
+    });
+
+    const result = await loadFloodNearby(locationById("surrey"), fetch);
+
+    expect(requested).toContain("environment.data.gov.uk/flood-monitoring/id/floods");
+    expect(requested).toContain("lat=51.3");
+    expect(requested).toContain("long=-0.3");
+    expect(requested).toContain(`dist=${FLOOD_NEARBY_RADIUS_KM}`);
+    expect(result.label).toBe(`Flood warnings within ${FLOOD_NEARBY_RADIUS_KM} km`);
+    expect(result.status).toBe("clear");
+  });
+
+  it("reports active when there are nearby warnings", async () => {
+    const result = await loadFloodNearby(
+      locationById("surrey"),
+      vi.fn().mockResolvedValue(new Response(EA_JSON, { status: 200 })),
+    );
+    expect(result.status).toBe("active");
   });
 });
 

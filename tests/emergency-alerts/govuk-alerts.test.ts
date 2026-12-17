@@ -96,11 +96,28 @@ describe("loadGovUkAlerts", () => {
     expect(result.message).toContain("No emergency alerts are being sent");
   });
 
+  it("reports active when a live alert is in force", async () => {
+    const result = await loadGovUkAlerts(
+      vi.fn().mockResolvedValue(new Response(FEED, { status: 200 })),
+    );
+    expect(result.status).toBe("active");
+    expect(result.items).toHaveLength(1);
+  });
+
   it("reports unavailable when the feed fails", async () => {
     const result = await loadGovUkAlerts(
       vi.fn().mockResolvedValue(new Response("", { status: 404 })),
     );
     expect(result.status).toBe("unavailable");
     expect(result.fallbackUrl).toContain("current-alerts");
+  });
+
+  it("reports unavailable (not clear) on an HTML page", async () => {
+    const html = `<!DOCTYPE html><html><body>Not an atom feed</body></html>`;
+    const result = await loadGovUkAlerts(
+      vi.fn().mockResolvedValue(new Response(html, { status: 200 })),
+    );
+    expect(result.status).toBe("unavailable");
+    expect(result.items).toHaveLength(0);
   });
 });

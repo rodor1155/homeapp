@@ -43,6 +43,14 @@ describe("metOfficeSeverity", () => {
     expect(metOfficeSeverity("yellow warning of ice")).toBe("alert");
     expect(metOfficeSeverity("wind")).toBe("info");
   });
+
+  it("matches colours on word boundaries only", () => {
+    expect(metOfficeSeverity("hundred people")).toBe("info");
+    expect(metOfficeSeverity("a red warning")).toBe("severe");
+    expect(metOfficeSeverity("RED")).toBe("severe");
+    expect(metOfficeSeverity("amber warning")).toBe("warning");
+    expect(metOfficeSeverity("yellow warning")).toBe("alert");
+  });
 });
 
 describe("parseMetOfficeRss", () => {
@@ -67,19 +75,35 @@ describe("loadMetOffice", () => {
     const regional = FEED.replace(
       "Red warning of wind",
       "Amber warning of snow",
-    ).replace("red-wind-1", "amber-snow-3");
+    )
+      .replace("red-wind-1", "amber-snow-3")
+      .replace("Yellow warning of ice", "Amber warning of rain")
+      .replace("yellow-ice-2", "amber-rain-4");
     const fetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/Region/UK")) return Promise.resolve(new Response(FEED, { status: 200 }));
       return Promise.resolve(new Response(regional, { status: 200 }));
     });
 
     const result = await loadMetOffice("se", fetch);
-    expect(result.status).toBe("clear");
+    expect(result.status).toBe("active");
     expect(result.items).toHaveLength(4);
     // Severe (red) first.
     expect(result.items[0].severity).toBe("severe");
     // Regional items carry the region label.
     expect(result.items.some((i) => i.scope === "regional" && i.area === "London & South East England")).toBe(true);
+  });
+
+  it("dedupes a warning that appears in both the UK and region feeds", async () => {
+    // The region feed repeats one of the UK items verbatim (same guid).
+    const fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/Region/UK")) return Promise.resolve(new Response(FEED, { status: 200 }));
+      return Promise.resolve(new Response(FEED, { status: 200 }));
+    });
+
+    const result = await loadMetOffice("se", fetch);
+    expect(result.status).toBe("active");
+    const redIds = result.items.filter((i) => i.id === "red-wind-1");
+    expect(redIds).toHaveLength(1);
   });
 
   it("reports clear with a calm note when there are no warnings", async () => {
@@ -95,6 +119,27 @@ describe("loadMetOffice", () => {
     const result = await loadMetOffice("se", fetch);
     expect(result.status).toBe("unavailable");
     expect(result.fallbackUrl).toContain("metoffice.gov.uk");
+  });
+
+  it("reports unavailable (not clear) on an HTML page", async () => {
+    const html = `<!DOCTYPE html><html><body>Error</body></html>`;
+    const fetch = feedFetch(html);
+    const result = await loadMetOffice("se", fetch);
+    expect(result.status).toBe("unavailable");
+    expect(result.items).toHaveLength(0);
+  });
+
+  it("reports unavailable (not clear) on a partial failure, keeping what it read", async () => {
+    const fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/Region/UK")) return Promise.resolve(new Response(FEED, { status: 200 }));
+      return Promise.resolve(new Response("", { status: 500 }));
+    });
+
+    const result = await loadMetOffice("se", fetch);
+    expect(result.status).toBe("unavailable");
+    // The national warnings are still shown, just not presented as complete.
+    expect(result.items.length).toBeGreaterThan(0);
+    expect(result.items.every((i) => i.scope === "national")).toBe(true);
   });
 });
 

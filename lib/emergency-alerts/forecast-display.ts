@@ -7,6 +7,7 @@
  * the client, so this module stays UI-framework-free and unit-testable).
  */
 
+import { forecastDayKey } from "./format";
 import type { ForecastHour } from "./types";
 
 export type WeatherKind =
@@ -129,11 +130,11 @@ function minMax(values: (number | null)[]): {
   return { min, max };
 }
 
-/** Group the 48 hours into day buckets with the figures the screen shows. */
+/** Group the 48 hours into Europe/London day buckets with the figures shown. */
 export function summariseForecast(hours: ForecastHour[]): DaySummary[] {
   const byDay = new Map<string, ForecastHour[]>();
   for (const hour of hours) {
-    const datePart = hour.time.slice(0, 10);
+    const datePart = forecastDayKey(hour.time);
     const bucket = byDay.get(datePart) ?? [];
     bucket.push(hour);
     byDay.set(datePart, bucket);

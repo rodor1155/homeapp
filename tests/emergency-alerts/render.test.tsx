@@ -34,7 +34,7 @@ const alertsPayload: AlertsPayload = {
       label: "Severe weather warnings",
       provider: "Met Office",
       attributionUrl: "https://www.metoffice.gov.uk/",
-      status: "clear",
+      status: "active",
       fetchedAt: "2026-12-17T10:00:00Z",
       items: [
         {
@@ -57,6 +57,30 @@ const alertsPayload: AlertsPayload = {
       fetchedAt: "2026-12-17T10:00:00Z",
       message: "No emergency alerts are being sent in the UK right now.",
       items: [],
+    },
+    {
+      id: "grid-frequency",
+      label: "National grid frequency",
+      provider: "Elexon",
+      attributionUrl:
+        "https://www.elexon.co.uk/bsc/data/balancing-mechanism-reporting-agent/copyright-licence-bmrs-data/",
+      attributionNote:
+        "Contains BMRS data © Elexon Limited copyright and database right 2026.",
+      status: "info",
+      fetchedAt: "2026-12-17T10:00:00Z",
+      message: "The balance of the national electricity grid.",
+      fallbackUrl: "https://bmrs.elexon.co.uk/api-documentation/endpoint/system/frequency",
+      items: [],
+      metric: {
+        currentHz: 50.025,
+        observedAt: "2026-12-17T09:59:45Z",
+        minHz: 50.018,
+        maxHz: 50.025,
+        history: [
+          { time: "2026-12-17T09:59:00Z", frequencyHz: 50.018 },
+          { time: "2026-12-17T09:59:45Z", frequencyHz: 50.025 },
+        ],
+      },
     },
   ],
 };
@@ -162,5 +186,22 @@ describe("AlertsClient", () => {
     });
     expect(container.textContent).toContain("London");
     expect(container.textContent).toContain("Powered by Open-Meteo");
+  });
+
+  it("renders the grid-frequency metric and its required BMRS attribution", async () => {
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/forecast")) {
+        return Promise.resolve(new Response(JSON.stringify(forecastPayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify(alertsPayload), { status: 200 }));
+    });
+
+    const container = renderClient();
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("National grid frequency");
+    });
+    expect(container.textContent).toContain("50.025 Hz");
+    expect(container.textContent).toContain("Contains BMRS data");
+    expect(container.textContent).toContain("Active"); // active warnings are distinguished
   });
 });

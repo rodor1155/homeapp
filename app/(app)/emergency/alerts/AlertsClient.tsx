@@ -38,6 +38,7 @@ import type {
   AlertSeverity,
   AlertsPayload,
   ForecastResult,
+  GridFrequencyMetric,
   SourceId,
   SourceResult,
   SourceStatus,
@@ -50,14 +51,18 @@ type Props = {
 const STORAGE_AREA_KEY = "hearth.emergency-alerts.area.v1";
 
 const STATUS_LABEL: Record<SourceStatus, string> = {
+  active: "Active",
   clear: "Clear",
+  info: "Live",
   outdated: "Outdated",
   unconfigured: "Not set up",
   unavailable: "Couldn't check",
 };
 
 const STATUS_STYLE: Record<SourceStatus, string> = {
+  active: "text-oxblood bg-oxblood-tint",
   clear: "text-sage bg-sage-tint",
+  info: "text-sky bg-sky-tint",
   outdated: "text-ochre bg-ochre-tint",
   unconfigured: "text-ochre bg-ochre-tint",
   unavailable: "text-ink-soft bg-navy-tint",
@@ -80,6 +85,7 @@ const SEVERITY_STYLE: Record<AlertSeverity, string> = {
 const SOURCE_ICON: Record<SourceId, LucideIcon> = {
   "met-office": Wind,
   "flood-england": Waves,
+  "flood-nearby": Waves,
   "flood-wales": Waves,
   "flood-scotland": Waves,
   "flood-ni": Waves,
@@ -197,6 +203,48 @@ function AlertRow({ item }: { item: AlertItem }) {
   );
 }
 
+function GridFrequencyMetricCard({ metric }: { metric: GridFrequencyMetric }) {
+  const bars = metric.history.slice(-18);
+  const span = metric.maxHz - metric.minHz || 0.001;
+
+  return (
+    <div
+      className="mt-3 rounded-lg bg-paper-sunk px-3 py-2.5"
+      role="group"
+      aria-label="National grid frequency"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-xs text-ink-soft">National grid frequency</span>
+        <span className="text-base font-semibold tnum text-ink">
+          {metric.currentHz.toFixed(3)} Hz
+        </span>
+      </div>
+      <p className="mt-0.5 text-xs text-ink-faint">
+        at {formatUkDayClock(metric.observedAt)} · last 30 minutes range{" "}
+        <span className="tnum">
+          {metric.minHz.toFixed(3)}–{metric.maxHz.toFixed(3)} Hz
+        </span>
+      </p>
+      <div
+        className="mt-2 flex h-8 items-end gap-[2px]"
+        aria-hidden
+        title="Grid frequency trend over the last 30 minutes"
+      >
+        {bars.map((reading) => {
+          const heightPct = 8 + ((reading.frequencyHz - metric.minHz) / span) * 92;
+          return (
+            <span
+              key={reading.time}
+              className="flex-1 rounded-sm bg-sky-tint"
+              style={{ height: `${heightPct.toFixed(1)}%` }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function SourceCard({
   source,
   changedAt,
@@ -205,7 +253,10 @@ function SourceCard({
   changedAt?: string;
 }) {
   const Icon = SOURCE_ICON[source.id];
-  const showFallback = source.status === "unavailable" || source.status === "unconfigured";
+  const showFallback =
+    source.status === "unavailable" ||
+    source.status === "unconfigured" ||
+    source.status === "outdated";
 
   return (
     <Card>
@@ -234,6 +285,8 @@ function SourceCard({
         </p>
       ) : null}
 
+      {source.metric ? <GridFrequencyMetricCard metric={source.metric} /> : null}
+
       {source.items.length > 0 ? (
         <ul className="mt-2 flex flex-col">
           {source.items.map((item) => (
@@ -251,6 +304,20 @@ function SourceCard({
         >
           Open the official service
         </a>
+      ) : null}
+
+      {source.attributionNote ? (
+        <p className="mt-3 text-xs text-ink-faint">
+          {source.attributionNote}{" "}
+          <a
+            href={source.attributionUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-action"
+          >
+            Licence
+          </a>
+        </p>
       ) : null}
     </Card>
   );
@@ -344,7 +411,16 @@ function ForecastCard({ forecast }: { forecast: ForecastResult | null }) {
         </div>
 
         <p className="text-xs text-ink-faint">
-          {forecast.note} Checked {formatUkDayClock(forecast.fetchedAt)}.
+          {forecast.note} Checked {formatUkDayClock(forecast.fetchedAt)}.{" "}
+          <a
+            href={forecast.attributionUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-action"
+          >
+            Attribution
+          </a>
+          .
         </p>
       </div>
     </Card>
@@ -524,9 +600,10 @@ export default function AlertsClient({ householdName }: Props) {
 
           <p className="px-1 text-center text-xs text-ink-faint">
             Data from the Met Office, the Environment Agency, SEPA, Natural
-            Resources Wales, nidirect, UKHSA and GOV.UK — each source is
+            Resources Wales, nidirect, UKHSA, GOV.UK and Elexon — each source is
             timestamped and attributed. A &ldquo;changed&rdquo; note means a source
-            differs from your last look.
+            differs from your last look. The grid frequency is informational and
+            is not a signal for local power cuts.
           </p>
         </>
       ) : null}

@@ -50,10 +50,10 @@ export function metOfficeRegionLabel(code: string): string {
 
 /** Red → severe, Amber → warning, Yellow → alert, anything else → info. */
 export function metOfficeSeverity(text: string): AlertSeverity {
-  const upper = text.toUpperCase();
-  if (upper.includes("RED")) return "severe";
-  if (upper.includes("AMBER")) return "warning";
-  if (upper.includes("YELLOW")) return "alert";
+  // Whole words only — "hundred" must never read as a red warning.
+  if (/\bred\b/i.test(text)) return "severe";
+  if (/\bamber\b/i.test(text)) return "warning";
+  if (/\byellow\b/i.test(text)) return "alert";
   return "info";
 }
 
@@ -104,6 +104,25 @@ export type MetOfficeResult = {
   channelTitle: string | null;
 };
 
+/** A Met Office RSS body has an `<rss>`/`<channel>` root; HTML does not. */
+function looksLikeRssFeed(body: string): boolean {
+  return /<\s*rss(?:\s|>)/i.test(body) || /<\s*channel(?:\s|>)/i.test(body);
+}
+
+/** One copy per warning id, preferring the region-labelled copy over "UK". */
+function dedupeItems(items: AlertItem[]): AlertItem[] {
+  const seen = new Map<string, AlertItem>();
+  for (const item of items) {
+    const existing = seen.get(item.id);
+    if (!existing) {
+      seen.set(item.id, item);
+    } else if (item.area && item.area !== "UK") {
+      seen.set(item.id, item);
+    }
+  }
+  return [...seen.values()];
+}
+
 /** Loads national + regional feeds and folds them into one source result. */
 export async function loadMetOffice(
   regionCode: string,
@@ -111,33 +130,41 @@ export async function loadMetOffice(
 ): Promise<SourceResult> {
   const fetchedAt = nowIso();
   const regionLabel = metOfficeRegionLabel(regionCode);
+  const regionRequested = regionCode !== "UK";
 
   const [ukResult, regionResult] = await Promise.all([
     httpGet(`${MET_OFFICE_RSS_BASE}UK`, { fetchImpl }),
-    regionCode === "UK"
-      ? Promise.resolve(null as HttpResult | null)
-      : httpGet(`${MET_OFFICE_RSS_BASE}${regionCode}`, { fetchImpl }),
+    regionRequested
+      ? httpGet(`${MET_OFFICE_RSS_BASE}${regionCode}`, { fetchImpl })
+      : Promise.resolve(null as HttpResult | null),
   ]);
 
   const items: AlertItem[] = [];
 
-  if (ukResult.ok) {
-    const parsed = parseMetOfficeRss(ukResult.body);
-    items.push(...parsed.map((i) => toAlertItem(i, "national")));
+  const ukOk = ukResult.ok && looksLikeRssFeed(ukResult.body);
+  if (ukOk) {
+    items.push(...parseMetOfficeRss(ukResult.body).map((i) => toAlertItem(i, "national")));
   }
-  if (regionResult && regionResult.ok) {
-    const parsed = parseMetOfficeRss(regionResult.body);
+
+  const regionOk =
+    !regionRequested ||
+    (regionResult !== null &&
+      regionResult.ok &&
+      looksLikeRssFeed(regionResult.body));
+  if (regionResult !== null && regionResult.ok && looksLikeRssFeed(regionResult.body)) {
     items.push(
-      ...parsed.map((i) => toAlertItem(i, "regional")).map((i) => ({
-        ...i,
-        area: regionLabel,
-      })),
+      ...parseMetOfficeRss(regionResult.body)
+        .map((i) => toAlertItem(i, "regional"))
+        .map((i) => ({ ...i, area: regionLabel })),
     );
   }
 
-  // Both feeds unreachable → the source is unavailable, not "clear".
-  const bothFailed = !ukResult.ok && (!regionResult || !regionResult.ok);
-  if (bothFailed) {
+  const deduped = dedupeItems(items);
+
+  // Any feed that was requested but not read back cleanly is a partial
+  // failure — we must not present an incomplete view as "clear".
+  if (!ukOk || !regionOk) {
+    const some = deduped.length > 0;
     return {
       id: "met-office",
       label: "Severe weather warnings",
@@ -145,13 +172,15 @@ export async function loadMetOffice(
       attributionUrl: MET_OFFICE_UK_PAGE,
       status: "unavailable",
       fetchedAt,
-      message: "We could not reach the Met Office right now.",
+      message: some
+        ? `We could not check every Met Office feed just now, so this may be incomplete.`
+        : "We could not reach the Met Office right now.",
       fallbackUrl: MET_OFFICE_UK_PAGE,
-      items: [],
+      items: deduped,
     };
   }
 
-  const sorted = [...items].sort((a, b) => {
+  const sorted = [...deduped].sort((a, b) => {
     const sev = SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
     if (sev !== 0) return sev;
     return (b.issuedAt ?? "").localeCompare(a.issuedAt ?? "");
@@ -162,7 +191,7 @@ export async function loadMetOffice(
     label: "Severe weather warnings",
     provider: "Met Office",
     attributionUrl: MET_OFFICE_UK_PAGE,
-    status: "clear",
+    status: sorted.length > 0 ? "active" : "clear",
     fetchedAt,
     message:
       sorted.length === 0

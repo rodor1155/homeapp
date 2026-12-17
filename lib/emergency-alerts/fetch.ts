@@ -21,6 +21,7 @@ const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   "environment.data.gov.uk",
   "www.gov.uk",
   "customer-api.open-meteo.com",
+  "data.elexon.co.uk",
 ]);
 
 export const DEFAULT_TIMEOUT_MS = 8_000;

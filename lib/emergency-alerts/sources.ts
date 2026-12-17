@@ -6,12 +6,18 @@
  */
 
 import type { FetchFn } from "./fetch";
-import { loadFloodEngland, loadFloodNi, loadFloodScotland, loadFloodWales } from "./flood";
+import {
+  loadFloodEngland,
+  loadFloodNearby,
+  loadFloodNi,
+  loadFloodScotland,
+  loadFloodWales,
+} from "./flood";
 import { nowIso } from "./format";
 import { loadGovUkAlerts } from "./govuk-alerts";
 import { loadGridFrequency } from "./grid-frequency";
 import { loadHealthCold, loadHealthHeat } from "./health";
-import { locationById } from "./locations";
+import type { UkLocation } from "./locations";
 import { loadMetOffice } from "./met-office";
 import type { AlertsPayload, SourceId, SourceResult } from "./types";
 
@@ -26,6 +32,11 @@ const SOURCE_FALLBACK_META: Record<
   },
   "flood-england": {
     label: "Flood warnings (England)",
+    provider: "Environment Agency",
+    fallbackUrl: "https://check-for-flooding.service.gov.uk/",
+  },
+  "flood-nearby": {
+    label: "Flood warnings near you (England)",
     provider: "Environment Agency",
     fallbackUrl: "https://check-for-flooding.service.gov.uk/",
   },
@@ -61,8 +72,8 @@ const SOURCE_FALLBACK_META: Record<
   },
   "grid-frequency": {
     label: "National grid frequency",
-    provider: "Elexon / National Grid ESO",
-    fallbackUrl: "https://bmreports.com/",
+    provider: "Elexon",
+    fallbackUrl: "https://bmrs.elexon.co.uk/api-documentation/endpoint/system/frequency",
   },
 };
 
@@ -83,21 +94,20 @@ function fallbackSource(id: SourceId): SourceResult {
 
 /** Run all alert sources for an area and return the dashboard payload. */
 export async function loadAlerts(
-  areaId: string,
+  location: UkLocation,
   fetchImpl?: FetchFn,
 ): Promise<AlertsPayload> {
-  const location = locationById(areaId);
-
   const tasks: { id: SourceId; run: Promise<SourceResult> }[] = [
     { id: "met-office", run: loadMetOffice(location.metOfficeRegion, fetchImpl) },
     { id: "flood-england", run: loadFloodEngland(fetchImpl) },
+    { id: "flood-nearby", run: loadFloodNearby(location, fetchImpl) },
     { id: "flood-wales", run: Promise.resolve(loadFloodWales()) },
     { id: "flood-scotland", run: Promise.resolve(loadFloodScotland()) },
     { id: "flood-ni", run: Promise.resolve(loadFloodNi()) },
     { id: "govuk-alerts", run: loadGovUkAlerts(fetchImpl) },
     { id: "health-heat", run: Promise.resolve(loadHealthHeat()) },
     { id: "health-cold", run: Promise.resolve(loadHealthCold()) },
-    { id: "grid-frequency", run: Promise.resolve(loadGridFrequency()) },
+    { id: "grid-frequency", run: loadGridFrequency(fetchImpl) },
   ];
 
   const settled = await Promise.allSettled(tasks.map((t) => t.run));

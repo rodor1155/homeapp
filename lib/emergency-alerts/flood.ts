@@ -2,19 +2,22 @@
  * Flood warnings and alerts.
  *
  * England uses the Environment Agency's open flood-monitoring API (Open
- * Government Licence). Wales (Natural Resources Wales), Scotland (SEPA) and
- * Northern Ireland (nidirect) have no keyless machine-readable feed we can
- * rely on, so those three are presented as clearly-labelled official links
- * with the gap called out — never scraped.
+ * Government Licence) in two ways: a national list, and a nearby list scoped
+ * to the chosen coarse area via the official `lat`/`long`/`dist` radius query.
+ * Wales (Natural Resources Wales), Scotland (SEPA) and Northern Ireland
+ * (nidirect) have no keyless machine-readable feed we can rely on, so those
+ * three are presented as clearly-labelled official links with the gap called
+ * out — never scraped.
  *
  * EA severity levels: 1 severe flood warning, 2 flood warning, 3 flood alert,
  * 4 warning no longer in force. We surface 1–3 as live items and count 4s as
- * recently cleared.
+ * recently cleared. A malformed or non-JSON response is a failure, not "clear".
  */
 
 import type { FetchFn } from "./fetch";
 import { httpGet } from "./fetch";
 import { nowIso } from "./format";
+import type { UkLocation } from "./locations";
 import { SEVERITY_ORDER } from "./types";
 import type { AlertItem, AlertSeverity, SourceId, SourceResult } from "./types";
 
@@ -28,6 +31,9 @@ export const SEPA_FLOOD_URL =
   "https://floodline.sepa.org.uk/live-flood-information/";
 export const NI_FLOOD_URL =
   "https://www.nidirect.gov.uk/articles/check-risk-flooding-your-area";
+
+/** Radius for the nearby flood query, shown to the household in km. */
+export const FLOOD_NEARBY_RADIUS_KM = 25;
 
 const EA_SEVERITY: Record<number, AlertSeverity> = {
   1: "severe",
@@ -47,25 +53,28 @@ type EaRawItem = {
   floodArea?: { county?: string };
 };
 
-export type EaFloodParse = {
-  items: AlertItem[];
-  clearedCount: number;
-};
+export type EaFloodParse =
+  | { ok: true; items: AlertItem[]; clearedCount: number }
+  | { ok: false; reason: "malformed-json" | "missing-items" };
 
 /** Parse the EA flood-monitoring JSON into live items + a cleared count. */
 export function parseEaFloods(body: string): EaFloodParse {
-  let raw: EaRawItem[];
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(body) as { items?: EaRawItem[] };
-    raw = Array.isArray(parsed.items) ? parsed.items : [];
+    parsed = JSON.parse(body);
   } catch {
-    return { items: [], clearedCount: 0 };
+    return { ok: false, reason: "malformed-json" };
+  }
+
+  const itemsArray = (parsed as { items?: unknown })?.items;
+  if (!Array.isArray(itemsArray)) {
+    return { ok: false, reason: "missing-items" };
   }
 
   const items: AlertItem[] = [];
   let clearedCount = 0;
 
-  for (const entry of raw) {
+  for (const entry of itemsArray as EaRawItem[]) {
     const level = entry.severityLevel;
     if (level === 4) {
       clearedCount += 1;
@@ -94,18 +103,54 @@ export function parseEaFloods(body: string): EaFloodParse {
     return (b.issuedAt ?? "").localeCompare(a.issuedAt ?? "");
   });
 
-  return { items, clearedCount };
+  return { ok: true, items, clearedCount };
 }
 
-/** Environment Agency — England (live). */
+/** Environment Agency — England (national, live). */
 export async function loadFloodEngland(fetchImpl?: FetchFn): Promise<SourceResult> {
+  return loadEaFloods(
+    "flood-england",
+    "Flood warnings (England)",
+    `${EA_FLOOD_URL}?_limit=500`,
+    undefined,
+    fetchImpl,
+  );
+}
+
+/** Environment Agency — England (within the chosen area's radius, live). */
+export async function loadFloodNearby(
+  location: UkLocation,
+  fetchImpl?: FetchFn,
+): Promise<SourceResult> {
+  const params = new URLSearchParams({
+    lat: location.latitude.toFixed(1),
+    long: location.longitude.toFixed(1),
+    dist: String(FLOOD_NEARBY_RADIUS_KM),
+  });
+  return loadEaFloods(
+    "flood-nearby",
+    `Flood warnings within ${FLOOD_NEARBY_RADIUS_KM} km`,
+    `${EA_FLOOD_URL}?${params.toString()}`,
+    location,
+    fetchImpl,
+  );
+}
+
+async function loadEaFloods(
+  id: SourceId,
+  label: string,
+  url: string,
+  location: UkLocation | undefined,
+  fetchImpl?: FetchFn,
+): Promise<SourceResult> {
   const fetchedAt = nowIso();
-  const result = await httpGet(`${EA_FLOOD_URL}?_limit=500`, { fetchImpl });
+
+  const result = await httpGet(url, { fetchImpl });
 
   if (!result.ok) {
     return {
-      id: "flood-england",
-      label: "Flood warnings (England)",
+      id,
+      label,
       provider: "Environment Agency",
       attributionUrl: CHECK_FOR_FLOODING_URL,
       status: "unavailable",
@@ -116,22 +161,41 @@ export async function loadFloodEngland(fetchImpl?: FetchFn): Promise<SourceResul
     };
   }
 
-  const { items, clearedCount } = parseEaFloods(result.body);
+  const parsed = parseEaFloods(result.body);
+  if (!parsed.ok) {
+    return {
+      id,
+      label,
+      provider: "Environment Agency",
+      attributionUrl: CHECK_FOR_FLOODING_URL,
+      status: "unavailable",
+      fetchedAt,
+      message: "The Environment Agency feed was unreadable, so we could not check it.",
+      fallbackUrl: CHECK_FOR_FLOODING_URL,
+      items: [],
+    };
+  }
+
+  const { items, clearedCount } = parsed;
   const clearedNote =
     clearedCount > 0
       ? ` ${clearedCount} warning${clearedCount === 1 ? "" : "s"} recently lifted.`
       : "";
 
+  const scopeNote = location
+    ? ` near ${location.label}`
+    : "";
+
   return {
-    id: "flood-england",
-    label: "Flood warnings (England)",
+    id,
+    label,
     provider: "Environment Agency",
     attributionUrl: CHECK_FOR_FLOODING_URL,
-    status: "clear",
+    status: items.length > 0 ? "active" : "clear",
     fetchedAt,
     message:
       items.length === 0
-        ? `No flood warnings or alerts in force for England.${clearedNote}`
+        ? `No flood warnings or alerts in force${scopeNote}.${clearedNote}`
         : undefined,
     items,
   };

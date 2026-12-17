@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cacheGet, cacheSet, takeToken } from "@/lib/rate-limit";
 import { loadAlerts } from "@/lib/emergency-alerts/sources";
+import { locationByIdStrict, DEFAULT_LOCATION_ID, locationById } from "@/lib/emergency-alerts/locations";
 import type { AlertsPayload } from "@/lib/emergency-alerts/types";
 import { createClient } from "@/lib/supabase-server";
 
@@ -9,9 +10,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /* Live alerts for an area. Signed-in only (the upstream calls are metered), a
-   per-user throttle, and a short shared cache per rounded area blunt repeat
+   per-user throttle, and a short shared cache per canonical area blunt repeat
    hits. Every source is fetched independently inside loadAlerts, so one feed
-   failing never blanks the rest. */
+   failing never blanks the rest. The area is canonicalised before the cache
+   key — an unknown area is rejected, never silently served as London. */
 
 const RATE_LIMIT = 30;
 const RATE_WINDOW_MS = 60_000;
@@ -26,9 +28,15 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Sign in first." }, { status: 401 });
   }
 
-  const area = new URL(request.url).searchParams.get("area") ?? "";
+  const rawArea = new URL(request.url).searchParams.get("area");
+  const location = rawArea
+    ? locationByIdStrict(rawArea)
+    : locationById(DEFAULT_LOCATION_ID);
+  if (!location) {
+    return NextResponse.json({ error: "Unknown area." }, { status: 400 });
+  }
 
-  const cacheKey = `emergency-alerts:${area.toLowerCase()}`;
+  const cacheKey = `emergency-alerts:${location.id}`;
   const cached = cacheGet<AlertsPayload>(cacheKey);
   if (cached) {
     return NextResponse.json(cached);
@@ -46,7 +54,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const payload = await loadAlerts(area);
+  const payload = await loadAlerts(location);
   cacheSet(cacheKey, payload, CACHE_TTL_MS);
   return NextResponse.json(payload);
 }

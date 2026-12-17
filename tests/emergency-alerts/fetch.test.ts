@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { assertAllowedUrl, httpGet } from "@/lib/emergency-alerts/fetch";
 
 describe("assertAllowedUrl", () => {
-  it("allows the four official hosts over https", () => {
+  it("allows the official hosts over https", () => {
     expect(() => assertAllowedUrl("https://www.metoffice.gov.uk/x")).not.toThrow();
     expect(() => assertAllowedUrl("https://environment.data.gov.uk/x")).not.toThrow();
     expect(() => assertAllowedUrl("https://www.gov.uk/x")).not.toThrow();
     expect(() => assertAllowedUrl("https://customer-api.open-meteo.com/v1/forecast")).not.toThrow();
+    expect(() => assertAllowedUrl("https://data.elexon.co.uk/bmrs/api/v1/system/frequency")).not.toThrow();
   });
 
   it("rejects unknown hosts, http and malformed urls", () => {

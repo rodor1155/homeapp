@@ -11,6 +11,7 @@
 export type SourceId =
   | "met-office"
   | "flood-england"
+  | "flood-nearby"
   | "flood-wales"
   | "flood-scotland"
   | "flood-ni"
@@ -19,8 +20,20 @@ export type SourceId =
   | "health-cold"
   | "grid-frequency";
 
-/** How a source looks right now. Drives the pill colour and the copy. */
-export type SourceStatus = "clear" | "unavailable" | "outdated" | "unconfigured";
+/**
+ * How a source looks right now. Drives the pill colour and the copy.
+ *
+ * `active` means live warnings/alerts are in force; `clear` means the source
+ * was checked and nothing is in force; `info` is live data that is purely
+ * informational (the grid frequency) and must never read as "no problem".
+ */
+export type SourceStatus =
+  | "active"
+  | "clear"
+  | "info"
+  | "unavailable"
+  | "outdated"
+  | "unconfigured";
 
 /** Ordered from most to least urgent. `info` is informational only. */
 export type AlertSeverity = "severe" | "warning" | "alert" | "info";
@@ -60,6 +73,30 @@ export type SourceResult = {
   /** Where to send people when the live source is unavailable or unset up. */
   fallbackUrl?: string;
   items: AlertItem[];
+  /** Required licence text to show verbatim (e.g. the Elexon BMRS line). */
+  attributionNote?: string;
+  /** Informational metric (only the grid-frequency source). */
+  metric?: GridFrequencyMetric;
+};
+
+/** One observation of the GB national grid frequency (Elexon BMRS). */
+export type GridFrequencyReading = {
+  /** ISO timestamp of the observation (UTC). */
+  time: string;
+  /** Frequency in hertz. */
+  frequencyHz: number;
+};
+
+/** The informational grid-frequency metric shown in the UI. */
+export type GridFrequencyMetric = {
+  /** Newest valid observation. */
+  currentHz: number;
+  /** ISO timestamp of that newest observation (UTC). */
+  observedAt: string;
+  minHz: number;
+  maxHz: number;
+  /** Mini history over the fetched window (oldest → newest). */
+  history: GridFrequencyReading[];
 };
 
 /** One hour of the 48-hour local forecast. */
