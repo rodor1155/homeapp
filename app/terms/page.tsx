@@ -106,17 +106,20 @@ export default function TermsPage() {
                 open the Stripe Customer Portal (manage card, invoices, cancel).
                 Payments are processed by Stripe; we do not store your full card
                 number. Subscriptions renew automatically each month or year
-                until you cancel. The yearly plan may include a one-time free
-                trial the first time your household subscribes, as shown at
-                checkout.
+                until you cancel. The first month is free the first time your
+                household subscribes, on either plan: you are not charged until
+                a month after you subscribe, then the plan renews at the price
+                shown at checkout until you cancel.
               </li>
               <li>
                 <strong>iPhone app (Apple App Store)</strong> — if you subscribe
                 in the Hearth Home app, Apple charges you under your Apple ID.
                 Subscriptions renew automatically unless you turn off renewal in
                 your Apple Account at least 24 hours before the end of the
-                current period. Apple&apos;s terms and refund rules apply to App
-                Store purchases.
+                current period. Apple may offer an introductory price (such as a
+                free trial) depending on your Apple Account; the exact offer is
+                shown before you pay. Apple&apos;s terms and refund rules apply
+                to App Store purchases.
               </li>
               <li>
                 A household may be entitled through Stripe <em>or</em> the App

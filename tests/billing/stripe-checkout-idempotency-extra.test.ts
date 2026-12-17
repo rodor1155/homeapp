@@ -2,34 +2,74 @@ import { describe, expect, it } from "vitest";
 
 import {
   checkoutCreateIdempotencyExtra,
+  FIRST_MONTH_TRIAL_OFFER,
+  NO_TRIAL_OFFER,
   stripeIdempotencyKey,
 } from "@/lib/billing";
 
+const BUCKET = 1_700_000_000;
+
 describe("checkoutCreateIdempotencyExtra", () => {
-  it("scopes concurrent first-time checkout to one Stripe idempotency key", () => {
-    expect(checkoutCreateIdempotencyExtra("price_gbp_m", null, null)).toBe(
-      "price_gbp_m-none-none-none"
-    );
+  it("scopes a first-time checkout to one household attempt, independent of price", () => {
+    expect(
+      checkoutCreateIdempotencyExtra(null, null, FIRST_MONTH_TRIAL_OFFER, BUCKET)
+    ).toBe("none-none-none-first_month_free-1700000000");
   });
 
   it("changes scope after a prior attempt so a deliberate retry can create a new session", () => {
     expect(
       checkoutCreateIdempotencyExtra(
-        "price_gbp_m",
         { status: "none", stripe_subscription_id: null },
-        "cs_expired"
+        "cs_expired",
+        NO_TRIAL_OFFER,
+        BUCKET
       )
-    ).toBe("price_gbp_m-none-none-cs_expired");
+    ).toBe("none-none-cs_expired-none-1700000000");
   });
 
   it("keeps resubscribe-after-cancel distinct from an earlier unpaid attempt", () => {
     expect(
       checkoutCreateIdempotencyExtra(
-        "price_gbp_m",
         { status: "canceled", stripe_subscription_id: "sub_old" },
-        "cs_prior"
+        "cs_prior",
+        NO_TRIAL_OFFER,
+        BUCKET
       )
-    ).toBe("price_gbp_m-canceled-sub_old-cs_prior");
+    ).toBe("canceled-sub_old-cs_prior-none-1700000000");
+  });
+
+  it("scopes the first-month-free offer distinctly from a no-trial attempt", () => {
+    expect(
+      checkoutCreateIdempotencyExtra(null, null, FIRST_MONTH_TRIAL_OFFER, BUCKET)
+    ).toBe("none-none-none-first_month_free-1700000000");
+    expect(checkoutCreateIdempotencyExtra(null, null, NO_TRIAL_OFFER, BUCKET)).toBe(
+      "none-none-none-none-1700000000"
+    );
+  });
+
+  it("keeps a retry in the same attempt bucket on the same key", () => {
+    const key = checkoutCreateIdempotencyExtra(
+      null,
+      null,
+      FIRST_MONTH_TRIAL_OFFER,
+      BUCKET
+    );
+    expect(
+      checkoutCreateIdempotencyExtra(null, null, FIRST_MONTH_TRIAL_OFFER, BUCKET)
+    ).toBe(key);
+  });
+
+  it("uses a new key for a later attempt bucket", () => {
+    expect(
+      checkoutCreateIdempotencyExtra(
+        null,
+        null,
+        FIRST_MONTH_TRIAL_OFFER,
+        BUCKET + 60
+      )
+    ).not.toBe(
+      checkoutCreateIdempotencyExtra(null, null, FIRST_MONTH_TRIAL_OFFER, BUCKET)
+    );
   });
 });
 

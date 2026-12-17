@@ -1,11 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST } from "@/app/api/stripe/checkout/route";
-import { CHECKOUT_ALREADY_SUBSCRIBED } from "@/lib/billing";
+import {
+  CHECKOUT_ALREADY_SUBSCRIBED,
+  CHECKOUT_APPLE_COVERED,
+} from "@/lib/billing";
 
 const householdId = "hh_test_checkout";
 const userId = "user_test_checkout";
 const priceMonthly = "price_gbp_monthly_test";
+
+// A fixed instant on a whole UTC minute so the attempt bucket — and therefore
+// the idempotency key suffix — is deterministic across assertions.
+const FIXED_NOW = new Date("2026-12-17T10:00:00.000Z");
+const BUCKET = Math.floor(FIXED_NOW.getTime() / 1000);
+const EXPECTED_TRIAL_END = Math.floor(Date.UTC(2027, 0, 17, 10, 0, 0) / 1000);
 
 const loadHouseholdContext = vi.fn();
 const queryActiveMembership = vi.fn();
@@ -14,11 +23,21 @@ const saveSubscription = vi.fn();
 const createStripeClient = vi.fn();
 const findPayingStripeSubscription = vi.fn();
 const findCheckoutSessionsForPrice = vi.fn();
+const hasAnyStripeSubscription = vi.fn();
 const patchFromSubscription = vi.fn();
+const loadActiveAppStoreSubscription = vi.fn();
+const hasAnyAppStoreSubscription = vi.fn();
 
 vi.mock("@/lib/household", () => ({
   loadHouseholdContext: (...args: unknown[]) => loadHouseholdContext(...args),
   queryActiveMembership: (...args: unknown[]) => queryActiveMembership(...args),
+}));
+
+vi.mock("@/lib/appstore/subscriptions", () => ({
+  loadActiveAppStoreSubscription: (...args: unknown[]) =>
+    loadActiveAppStoreSubscription(...args),
+  hasAnyAppStoreSubscription: (...args: unknown[]) =>
+    hasAnyAppStoreSubscription(...args),
 }));
 
 vi.mock("@/lib/billing", async (importOriginal) => {
@@ -36,6 +55,8 @@ vi.mock("@/lib/billing", async (importOriginal) => {
       findPayingStripeSubscription(...args),
     findCheckoutSessionsForPrice: (...args: unknown[]) =>
       findCheckoutSessionsForPrice(...args),
+    hasAnyStripeSubscription: (...args: unknown[]) =>
+      hasAnyStripeSubscription(...args),
     patchFromSubscription: (...args: unknown[]) =>
       patchFromSubscription(...args),
   };
@@ -53,6 +74,8 @@ function postCheckout(body: Record<string, string> = { interval: "monthly" }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers();
+  vi.setSystemTime(FIXED_NOW);
   vi.stubEnv("STRIPE_PRICE_GBP_MONTHLY", priceMonthly);
   loadHouseholdContext.mockResolvedValue({
     supabase: {},
@@ -67,10 +90,18 @@ beforeEach(() => {
   saveSubscription.mockResolvedValue({ error: null, applied: true });
   findPayingStripeSubscription.mockResolvedValue(null);
   findCheckoutSessionsForPrice.mockResolvedValue({ open: null, latest: null });
+  hasAnyStripeSubscription.mockResolvedValue(false);
+  loadActiveAppStoreSubscription.mockResolvedValue(null);
+  hasAnyAppStoreSubscription.mockResolvedValue(false);
   patchFromSubscription.mockReturnValue({
     stripe_subscription_id: "sub_synced",
     status: "active",
   });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe("POST /api/stripe/checkout owner gate", () => {
@@ -177,7 +208,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ customer: "cus_new", mode: "subscription" }),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-none-first_month_free-${BUCKET}`,
       }
     );
   });
@@ -200,7 +231,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-canceled-sub_old-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-canceled-sub_old-none-none-${BUCKET}`,
       }
     );
   });
@@ -215,7 +246,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
       checkout: { sessions: { create: checkoutSessionsCreate } },
     });
 
-  const [first, second] = await Promise.all([postCheckout(), postCheckout()]);
+    const [first, second] = await Promise.all([postCheckout(), postCheckout()]);
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
@@ -233,8 +264,16 @@ describe("POST /api/stripe/checkout idempotency", () => {
     );
     expect(new Set(checkoutKeys).size).toBe(1);
     expect(checkoutKeys[0]).toBe(
-      `hearth-checkout-${householdId}-${priceMonthly}-none-none-none`
+      `hearth-checkout-${householdId}-none-none-none-first_month_free-${BUCKET}`
     );
+
+    // The shared key is only meaningful if the bodies replay identically too:
+    // the trial_end is derived from the same bucket, never a wall-clock read.
+    const trialEnds = checkoutSessionsCreate.mock.calls.map(
+      (call) => (call[0] as { subscription_data: { trial_end: number } }).subscription_data.trial_end
+    );
+    expect(new Set(trialEnds).size).toBe(1);
+    expect(trialEnds[0]).toBe(EXPECTED_TRIAL_END);
   });
 
   it("starts a new checkout after an expired session (distinct idempotency scope)", async () => {
@@ -257,7 +296,153 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-cs_expired_prior`,
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-cs_expired_prior-first_month_free-${BUCKET}`,
+      }
+    );
+  });
+});
+
+describe("POST /api/stripe/checkout App Store gate", () => {
+  it("refuses checkout when the household is already covered by Apple", async () => {
+    loadActiveAppStoreSubscription.mockResolvedValue({
+      original_transaction_id: "orig_apple",
+      environment: "Production",
+      status: "active",
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: CHECKOUT_APPLE_COVERED });
+    expect(createStripeClient).not.toHaveBeenCalled();
+  });
+
+  it("refuses to reuse a stale open session once Apple becomes active", async () => {
+    loadSubscription.mockResolvedValue({ stripe_customer_id: "cus_existing" });
+    findCheckoutSessionsForPrice.mockResolvedValue({
+      open: { url: "https://checkout.stripe.com/stale" },
+      latest: { id: "cs_stale" },
+    });
+    loadActiveAppStoreSubscription.mockResolvedValue({
+      original_transaction_id: "orig_apple",
+      environment: "Production",
+      status: "active",
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: CHECKOUT_APPLE_COVERED });
+    // The gate runs before any Stripe client is created, so the stale session
+    // is never handed back.
+    expect(createStripeClient).not.toHaveBeenCalled();
+    expect(findCheckoutSessionsForPrice).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the App Store read errors", async () => {
+    loadActiveAppStoreSubscription.mockRejectedValue(
+      new Error("app_store_subscriptions unavailable")
+    );
+
+    const response = await postCheckout();
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: "Could not start checkout. Please try again.",
+    });
+    expect(createStripeClient).not.toHaveBeenCalled();
+  });
+
+  it("does not offer a trial to a household that previously used the App Store", async () => {
+    hasAnyAppStoreSubscription.mockResolvedValue(true);
+    const customersCreate = vi.fn().mockResolvedValue({ id: "cus_new" });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/no-trial" });
+    createStripeClient.mockReturnValue({
+      customers: { create: customersCreate },
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { household_id: householdId, trial_offer: "none" },
+        subscription_data: { metadata: { household_id: householdId } },
+      }),
+      {
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-none-none-${BUCKET}`,
+      }
+    );
+  });
+});
+
+describe("POST /api/stripe/checkout first-month trial", () => {
+  it("offers one free month on a first monthly checkout", async () => {
+    const customersCreate = vi.fn().mockResolvedValue({ id: "cus_new" });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/trial" });
+    createStripeClient.mockReturnValue({
+      customers: { create: customersCreate },
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout({ interval: "monthly" });
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { household_id: householdId, trial_offer: "first_month_free" },
+        subscription_data: expect.objectContaining({
+          metadata: { household_id: householdId },
+          trial_end: EXPECTED_TRIAL_END,
+        }),
+      }),
+      expect.anything()
+    );
+  });
+
+  it("offers one free month on a first yearly checkout too", async () => {
+    const customersCreate = vi.fn().mockResolvedValue({ id: "cus_new" });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/trial-yearly" });
+    createStripeClient.mockReturnValue({
+      customers: { create: customersCreate },
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout({ interval: "yearly" });
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscription_data: expect.objectContaining({
+          trial_end: expect.any(Number),
+        }),
+      }),
+      expect.anything()
+    );
+  });
+
+  it("does not offer a trial to a household whose Stripe customer already has a subscription", async () => {
+    loadSubscription.mockResolvedValue({ stripe_customer_id: "cus_existing" });
+    hasAnyStripeSubscription.mockResolvedValue(true);
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/no-trial" });
+    createStripeClient.mockReturnValue({
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { household_id: householdId, trial_offer: "none" },
+        subscription_data: { metadata: { household_id: householdId } },
+      }),
+      {
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-none-none-${BUCKET}`,
       }
     );
   });

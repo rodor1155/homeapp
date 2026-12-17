@@ -133,8 +133,17 @@ export async function loadAccountDeletionPreview(
     if (soleMember) {
       const subscription = await loadSubscription(membership.household_id);
       cancelSubscription = subscriptionNeedsCancellation(subscription);
-      appStoreSubscription =
-        (await loadActiveAppStoreSubscription(membership.household_id)) !== null;
+      try {
+        appStoreSubscription =
+          (await loadActiveAppStoreSubscription(membership.household_id)) !== null;
+      } catch (error) {
+        // A read failure must not block the preview: warn and carry on as if
+        // there were no App Store subscription to warn about.
+        console.warn(
+          "[account-deletion] could not read the App Store subscription",
+          error instanceof Error ? error.message : error
+        );
+      }
     }
 
     let nextOwnerLabel: string | null = null;

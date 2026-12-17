@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { BillingInterval, EntitlementSource, Plan } from "@/lib/billing";
 import type { Locale } from "@/lib/household";
-import { FREE_PLAN_COPY, PAID_PLAN_COPY, YEARLY_TRIAL_DAYS } from "@/lib/plan";
+import { FREE_PLAN_COPY, PAID_PLAN_COPY } from "@/lib/plan";
 import { Button } from "@/components/ui";
 import { openExternalUrl } from "@/lib/open-external";
 import { useCapacitorNativeState } from "@/lib/use-is-capacitor-native";
@@ -244,9 +244,11 @@ export default function PlanPanel({
             </Button>
           </div>
           <p className="text-xs text-ink-faint">
-            The yearly plan starts with a {YEARLY_TRIAL_DAYS}-day free trial the
-            first time you subscribe. Cancel any time from this page. No refunds
-            needed — the plan simply stops at the end of the period.
+            Your first month is free the first time your household subscribes,
+            on either plan. You won&apos;t be charged until a month after you
+            subscribe — then the plan renews automatically at the price shown
+            until you cancel. Cancel any time from this page; you keep access
+            until the end of the period you&apos;ve paid for.
           </p>
         </>
       ) : (

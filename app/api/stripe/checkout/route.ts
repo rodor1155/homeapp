@@ -1,12 +1,17 @@
 import {
   CHECKOUT_ALREADY_SUBSCRIBED,
+  CHECKOUT_APPLE_COVERED,
   createStripeClient,
   checkoutCreateIdempotencyExtra,
   findCheckoutSessionsForPrice,
   findPayingStripeSubscription,
+  FIRST_MONTH_TRIAL_OFFER,
+  hasAnyStripeSubscription,
+  isFirstCheckoutTrialEligible,
   isStripeConfigured,
   isStripeRowEntitled,
   loadSubscription,
+  NO_TRIAL_OFFER,
   patchFromSubscription,
   planKeyFor,
   priceIdFor,
@@ -14,14 +19,20 @@ import {
   saveSubscription,
   stripeIdempotencyKey,
   stripeSnapshotEventTime,
+  trialAttemptBucketSeconds,
+  trialForCheckout,
   type BillingInterval,
+  type TrialOffer,
 } from "@/lib/billing";
+import {
+  hasAnyAppStoreSubscription,
+  loadActiveAppStoreSubscription,
+} from "@/lib/appstore/subscriptions";
 import { loadHouseholdContext, queryActiveMembership } from "@/lib/household";
 import {
   isNativeShellRequest,
   WEB_CHECKOUT_BLOCKED_MESSAGE,
 } from "@/lib/native-shell-request";
-import { YEARLY_TRIAL_DAYS } from "@/lib/plan";
 
 export const runtime = "nodejs";
 
@@ -84,6 +95,16 @@ export async function POST(request: Request) {
       return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
     }
 
+    // Strict household-wide App Store gate: if the household is already
+    // covered by Apple — a free trial, a billing-grace period, or a
+    // cancellation still inside its paid term — refuse to open *or reuse* a
+    // Stripe checkout so no one can pay twice. A read error throws and fails
+    // the request closed (the catch below), never opening checkout blind.
+    const appleSubscription = await loadActiveAppStoreSubscription(household.id);
+    if (appleSubscription) {
+      return Response.json({ error: CHECKOUT_APPLE_COVERED }, { status: 409 });
+    }
+
     const stripe = createStripeClient();
     let customerId = existing?.stripe_customer_id ?? null;
 
@@ -129,21 +150,33 @@ export async function POST(request: Request) {
       return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
     }
 
+    // One calendar month free, on either interval, but only the first time a
+    // household subscribes anywhere — a cancelled or expired Stripe
+    // subscription, or any previous App Store subscription, keeps it
+    // ineligible, exactly as on the App Store, so the offer cannot repeat.
+    const everSubscribed =
+      !isFirstCheckoutTrialEligible(existing) ||
+      (await hasAnyStripeSubscription(stripe, customerId)) ||
+      (await hasAnyAppStoreSubscription(household.id));
+    const offer: TrialOffer = everSubscribed ? NO_TRIAL_OFFER : FIRST_MONTH_TRIAL_OFFER;
+
+    // One deterministic UTC attempt bucket shared by the trial_end and the
+    // create idempotency key, so a retry that lands in the same bucket replays
+    // the exact same request body and key even when the Stripe list is stale.
+    const attemptBucketSeconds = trialAttemptBucketSeconds();
+
     const { open: reusable, latest } = await findCheckoutSessionsForPrice(
       stripe,
       customerId,
-      price
+      household.id,
+      price,
+      offer
     );
     if (reusable?.url) {
       return Response.json({ url: reusable.url });
     }
 
-    // The trial is for a household's first subscription only, as it is on
-    // the App Store, so cancelling and subscribing again does not repeat it.
-    const trial =
-      interval === "yearly" && !existing?.stripe_subscription_id
-        ? { trial_period_days: YEARLY_TRIAL_DAYS }
-        : {};
+    const trial = trialForCheckout(offer, attemptBucketSeconds);
 
     const session = await stripe.checkout.sessions.create(
       {
@@ -152,19 +185,28 @@ export async function POST(request: Request) {
         line_items: [{ price, quantity: 1 }],
         // Both, because the row may not exist yet when the event arrives.
         client_reference_id: household.id,
-        metadata: { household_id: household.id },
+        metadata: { household_id: household.id, trial_offer: offer },
         subscription_data: { metadata: { household_id: household.id }, ...trial },
         success_url: returnUrl("/settings?billing=success"),
         cancel_url: returnUrl("/settings"),
         allow_promotion_codes: true,
       },
       {
-        // Status + subscription id in the key so a legitimate resubscribe after
-        // cancel is not deduped against an earlier attempt the same day.
+        // Household attempt scope (status + subscription id + latest session +
+        // offer + attempt bucket), not price: a concurrent request for the
+        // other plan reuses the same key, so Stripe refuses the second instead
+        // of minting a second payable link, and a legitimate resubscribe after
+        // cancel, a changed offer, or a later attempt is not deduped against an
+        // earlier one.
         idempotencyKey: stripeIdempotencyKey(
           "checkout",
           household.id,
-          checkoutCreateIdempotencyExtra(price, existing, latest?.id ?? null)
+          checkoutCreateIdempotencyExtra(
+            existing,
+            latest?.id ?? null,
+            offer,
+            attemptBucketSeconds
+          )
         ),
       }
     );

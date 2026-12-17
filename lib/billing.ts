@@ -5,7 +5,7 @@ import { isAppStoreConfigured } from "@/lib/appstore/config";
 import { accessEndsAt } from "@/lib/appstore/entitlement";
 import { loadActiveAppStoreSubscription } from "@/lib/appstore/subscriptions";
 import type { Locale } from "@/lib/household";
-import { FREE_RENEWAL_LIMIT } from "@/lib/plan";
+import { firstMonthTrialEndSeconds, FREE_RENEWAL_LIMIT } from "@/lib/plan";
 import { isReviewDemoEmail } from "@/lib/review-demo";
 import { createAdminClient } from "@/lib/supabase-admin";
 
@@ -212,6 +212,74 @@ export function isStaleStripeEvent(
 export const CHECKOUT_ALREADY_SUBSCRIBED =
   "This household already has an active subscription. Use Manage billing below to change your plan or payment method.";
 
+/** Shown when the household is already covered by an App Store subscription. */
+export const CHECKOUT_APPLE_COVERED =
+  "This household is already subscribed through the App Store. Manage or cancel it in your Apple Account subscriptions — you do not need to pay twice.";
+
+/** Which offer a checkout session carries. Recorded on the session's metadata so
+   a stale session minted under a previous offer is never reused. */
+export type TrialOffer = "first_month_free" | "none";
+
+export const FIRST_MONTH_TRIAL_OFFER: TrialOffer = "first_month_free";
+export const NO_TRIAL_OFFER: TrialOffer = "none";
+
+/**
+ * True when a household has never had a Stripe subscription, so its next
+ * checkout is the first — and the only one that may start with a free month.
+ * The stored subscription id is definitive: it is set on the first subscription
+ * webhook and never cleared, so a resubscribe or an expired subscription keeps
+ * the household ineligible.
+ */
+export function isFirstCheckoutTrialEligible(
+  existing: Pick<SubscriptionRow, "stripe_subscription_id"> | null | undefined
+): boolean {
+  return !existing?.stripe_subscription_id;
+}
+
+/** Any subscription at all on the customer — `status: "all"` so a cancelled,
+   ended or expired subscription also counts, and a resubscriber whose row lost
+   its reference is not promised a second free month. */
+export async function hasAnyStripeSubscription(
+  stripe: Stripe,
+  customerId: string
+): Promise<boolean> {
+  const page = await stripe.subscriptions.list({
+    customer: customerId,
+    status: "all",
+    limit: 1,
+  });
+  return page.data.length > 0;
+}
+
+/** How finely a checkout attempt is bucketed in UTC so a retry that lands in the
+   same bucket replays the exact same trial_end and idempotency key. One minute. */
+export const TRIAL_ATTEMPT_BUCKET_SECONDS = 60;
+
+/** The unix second at the start of `now`'s attempt bucket — a whole UTC minute. */
+export function trialAttemptBucketSeconds(now: Date = new Date()): number {
+  const seconds = Math.floor(now.getTime() / 1000);
+  return seconds - (seconds % TRIAL_ATTEMPT_BUCKET_SECONDS);
+}
+
+/**
+ * The `subscription_data` trial fields for a checkout session under `offer`.
+ * `trial_end` is derived from the same deterministic attempt bucket that goes
+ * into the create idempotency key, so a retry that reuses the key also replays
+ * the same `trial_end` — never a wall-clock read a few seconds later.
+ */
+export function trialForCheckout(
+  offer: TrialOffer,
+  attemptBucketSeconds: number = trialAttemptBucketSeconds()
+): { trial_end: number } | Record<string, never> {
+  return offer === FIRST_MONTH_TRIAL_OFFER
+    ? {
+        trial_end: firstMonthTrialEndSeconds(
+          new Date(attemptBucketSeconds * 1000)
+        ),
+      }
+    : {};
+}
+
 /**
  * A paying subscription on the customer in Stripe. Listed separately because
  * Stripe's list filter accepts one status at a time.
@@ -234,64 +302,176 @@ export async function findPayingStripeSubscription(
 export type CheckoutSessionsForPrice = {
   /** An open session for this price — safe to send the customer back to. */
   open: Stripe.Checkout.Session | null;
-  /** Newest subscription checkout for this price (any status), for idempotency scoping. */
+  /** Newest Hearth subscription checkout (any status), for idempotency scoping. */
   latest: Stripe.Checkout.Session | null;
 };
 
 function sessionMatchesSubscriptionPrice(
   session: Stripe.Checkout.Session,
-  priceId: string
+  priceId: string,
+  offer: TrialOffer
 ): boolean {
   if (session.mode !== "subscription") return false;
+  // Only reuse a session minted under the same offer. Sessions created before
+  // offers were recorded carry no `trial_offer` metadata and never match, so a
+  // stale 7-day-trial session is not handed back under the new offer.
+  if (session.metadata?.trial_offer !== offer) return false;
   const items = session.line_items?.data ?? [];
   return items.some((item) => item.price?.id === priceId);
 }
 
+/** Whether a checkout session is one of our subscription checkouts for the
+   household. Both client_reference_id and metadata.household_id are set on
+   create; matching either covers sessions minted before one of them existed. */
+function isHearthSubscriptionSession(
+  session: Stripe.Checkout.Session,
+  householdId: string
+): boolean {
+  return (
+    session.mode === "subscription" &&
+    (session.client_reference_id === householdId ||
+      session.metadata?.household_id === householdId)
+  );
+}
+
+/** Every checkout session for the customer, following Stripe's pages. */
+async function listAllCheckoutSessions(
+  stripe: Stripe,
+  customerId: string
+): Promise<Stripe.Checkout.Session[]> {
+  const sessions: Stripe.Checkout.Session[] = [];
+  let startingAfter: string | undefined;
+  for (;;) {
+    const params: Stripe.Checkout.SessionListParams = {
+      customer: customerId,
+      limit: 100,
+      expand: ["data.line_items"],
+    };
+    if (startingAfter) params.starting_after = startingAfter;
+    const page = await stripe.checkout.sessions.list(params);
+    sessions.push(...page.data);
+    if (!page.has_more) break;
+    const last = page.data[page.data.length - 1];
+    if (!last?.id) break;
+    startingAfter = last.id;
+  }
+  return sessions;
+}
+
+/** Expires one checkout session. Throws so a caller that cannot afford to leave
+   a second payable link open can fail closed instead of minting one. */
+async function expireCheckoutSession(
+  stripe: Stripe,
+  sessionId: string
+): Promise<void> {
+  await stripe.checkout.sessions.expire(sessionId);
+}
+
 /**
- * Lists recent checkout sessions once: reuse an open session for double-taps,
- * and scope create idempotency from the latest attempt so a deliberate retry
- * after an abandoned/expired checkout is not pinned to Stripe's 24h replay.
+ * Lists every checkout session for the household once and expires anything open
+ * that is not the session we are about to hand back: a different plan, an old
+ * or absent offer, or a duplicate. That leaves at most one payable link, so a
+ * customer who started on yearly and switched to monthly (or vice versa) cannot
+ * complete both. Expiring fails closed: if a session expired or completed under
+ * us, the error propagates so the caller refuses rather than creating a second.
  */
 export async function findCheckoutSessionsForPrice(
   stripe: Stripe,
   customerId: string,
-  priceId: string
+  householdId: string,
+  priceId: string,
+  offer: TrialOffer = NO_TRIAL_OFFER
 ): Promise<CheckoutSessionsForPrice> {
-  const page = await stripe.checkout.sessions.list({
-    customer: customerId,
-    limit: 20,
-    expand: ["data.line_items"],
-  });
-  let latest: Stripe.Checkout.Session | null = null;
-  let open: Stripe.Checkout.Session | null = null;
-  for (const session of page.data) {
-    if (!sessionMatchesSubscriptionPrice(session, priceId)) continue;
-    if (!latest) latest = session;
-    if (session.status === "open" && session.url && !open) open = session;
+  const sessions = await listAllCheckoutSessions(stripe, customerId);
+  const hearth = sessions.filter((session) =>
+    isHearthSubscriptionSession(session, householdId)
+  );
+
+  // Stripe lists newest first, so the head of the list scopes the next
+  // idempotency key even when nothing is open.
+  const latest = hearth[0] ?? null;
+
+  const open = hearth.filter((session) => session.status === "open");
+  const matching = open.filter((session) =>
+    sessionMatchesSubscriptionPrice(session, priceId, offer)
+  );
+  // Reuse the newest matching open session with a link; expire every other open
+  // session — incompatible or duplicate — so only one payable link survives.
+  const reusable = matching.find((session) => session.url) ?? null;
+
+  for (const session of open) {
+    if (session.id === reusable?.id) continue;
+    await expireCheckoutSession(stripe, session.id);
   }
-  return { open, latest };
+
+  return { open: reusable, latest };
 }
 
-/** Reuse an in-progress Checkout for the same price so double-taps share one session. */
+/** Reuse an in-progress Checkout for the same price so double-taps share one
+   session, expiring incompatible open sessions first. */
 export async function findOpenCheckoutSessionForPrice(
   stripe: Stripe,
   customerId: string,
+  householdId: string,
   priceId: string
 ): Promise<Stripe.Checkout.Session | null> {
-  const { open } = await findCheckoutSessionsForPrice(stripe, customerId, priceId);
+  const { open } = await findCheckoutSessionsForPrice(
+    stripe,
+    customerId,
+    householdId,
+    priceId
+  );
   return open;
 }
 
-/** Stripe idempotency `extra` segment for checkout.session.create. */
+/**
+ * Best effort: once a household becomes entitled through the App Store, expire
+ * any open Stripe checkout so no one can also pay on the web. Called after the
+ * verified entitlement is recorded; it never throws, so a Stripe cleanup
+ * failure cannot block a purchase or restore.
+ */
+export async function expireOpenCheckoutSessionsForHousehold(
+  householdId: string
+): Promise<void> {
+  if (!isStripeConfigured()) return;
+  try {
+    const subscription = await loadSubscription(householdId);
+    const customerId = subscription?.stripe_customer_id;
+    if (!customerId) return;
+    const stripe = createStripeClient();
+    const sessions = await listAllCheckoutSessions(stripe, customerId);
+    const open = sessions.filter(
+      (session) =>
+        isHearthSubscriptionSession(session, householdId) &&
+        session.status === "open"
+    );
+    for (const session of open) {
+      await expireCheckoutSession(stripe, session.id);
+    }
+  } catch (error) {
+    console.warn(
+      "[billing] could not expire Stripe checkout sessions after App Store activation",
+      error instanceof Error ? error.message : error
+    );
+  }
+}
+
+/** Stripe idempotency `extra` segment for checkout.session.create. The scope is
+   the household's attempt — not the price — so a concurrent request for the
+   other plan reuses the same key and Stripe refuses the conflicting second
+   request instead of minting a second payable link. The offer and the attempt
+   bucket are in the key so a changed offer or a later attempt is never replayed
+   as an earlier one. */
 export function checkoutCreateIdempotencyExtra(
-  priceId: string,
   existing: Pick<
     SubscriptionRow,
     "status" | "stripe_subscription_id"
   > | null,
-  latestCheckoutSessionId: string | null
+  latestCheckoutSessionId: string | null,
+  offer: TrialOffer = NO_TRIAL_OFFER,
+  attemptBucketSeconds: number = trialAttemptBucketSeconds()
 ): string {
-  return `${priceId}-${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}-${latestCheckoutSessionId ?? "none"}`;
+  return `${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}-${latestCheckoutSessionId ?? "none"}-${offer}-${attemptBucketSeconds}`;
 }
 
 export function stripeIdempotencyKey(kind: string, householdId: string, extra = ""): string {
@@ -338,7 +518,18 @@ export async function getEntitlements(
     if (isStripeRowEntitled(subscription)) return paid("stripe");
   }
 
-  const appStore = await loadActiveAppStoreSubscription(householdId);
+  let appStore: Awaited<ReturnType<typeof loadActiveAppStoreSubscription>> = null;
+  try {
+    appStore = await loadActiveAppStoreSubscription(householdId);
+  } catch (error) {
+    // Fail closed: without a confirmed App Store subscription the household
+    // is not paid, so a read error must never grant paid access.
+    console.warn(
+      "[billing] could not read the App Store subscription",
+      error instanceof Error ? error.message : error
+    );
+    appStore = null;
+  }
   if (appStore) {
     const endsAt = accessEndsAt(appStore);
     return paid("app_store", {

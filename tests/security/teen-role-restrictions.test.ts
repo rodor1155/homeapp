@@ -174,9 +174,15 @@ vi.mock("@/lib/billing", async (importOriginal) => {
     findCheckoutSessionsForPrice: vi
       .fn()
       .mockResolvedValue({ open: null, latest: null }),
+    hasAnyStripeSubscription: vi.fn().mockResolvedValue(false),
     saveSubscription: vi.fn().mockResolvedValue({ error: null, applied: true }),
   };
 });
+
+vi.mock("@/lib/appstore/subscriptions", () => ({
+  loadActiveAppStoreSubscription: vi.fn().mockResolvedValue(null),
+  hasAnyAppStoreSubscription: vi.fn().mockResolvedValue(false),
+}));
 
 function postCheckout() {
   return POST(
