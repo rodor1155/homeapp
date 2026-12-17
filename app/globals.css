@@ -167,6 +167,17 @@
   --hue-navy-soft: #2a3858;
   --hue-navy-tint: #d8dee8;
   --hue-navy-wash: #e4e9f0;
+
+  /* "Power cut now" — a deliberately dark, high-contrast, low-distraction
+     emergency view. Fixed to near-black in both light and dark system themes
+     so it reads like a torch in a dark house and never washes out. */
+  --pcnow-bg: #0d1420;
+  --pcnow-bg-raised: #16202f;
+  --pcnow-text: #f5f7fa;
+  --pcnow-text-muted: #b6c1d3;
+  --pcnow-accent: #f0c878;
+  --pcnow-accent-ink: #141c2e;
+  --pcnow-border: rgb(255 255 255 / 0.16);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -401,6 +412,14 @@
   --color-glass-fill-card: var(--surface-glass-card);
   --color-glass-fill-peek-near: var(--surface-glass-peek-near);
   --color-glass-fill-peek-far: var(--surface-glass-peek-far);
+
+  --color-pcnow-bg: var(--pcnow-bg);
+  --color-pcnow-bg-raised: var(--pcnow-bg-raised);
+  --color-pcnow-text: var(--pcnow-text);
+  --color-pcnow-text-muted: var(--pcnow-text-muted);
+  --color-pcnow-accent: var(--pcnow-accent);
+  --color-pcnow-accent-ink: var(--pcnow-accent-ink);
+  --color-pcnow-border: var(--pcnow-border);
 
   --font-display: var(--font-fraunces), "Iowan Old Style", Georgia, "Times New Roman", serif;
   --font-body: var(--font-plex), ui-sans-serif, system-ui, "Segoe UI", sans-serif;

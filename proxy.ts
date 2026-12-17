@@ -9,6 +9,7 @@ const PROTECTED_PREFIXES = [
   "/calendar",
   "/dashboard",
   "/documents",
+  "/emergency",
   "/family",
   "/hub",
   "/lists",
