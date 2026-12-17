@@ -36,8 +36,9 @@ export default function OfflineBanner() {
       className="sticky top-0 z-30 border-b border-rule bg-ochre-wash px-4 pb-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] text-sm text-ink"
     >
       <p>
-        You&apos;re offline — showing what was last loaded. Changes here will
-        save when you&apos;re back online.
+        You&apos;re offline. Things saved on this device still work — including
+        your emergency plan — but anything that needs the internet won&rsquo;t
+        refresh until you&rsquo;re back online.
       </p>
       {nativeVault ? (
         <p className="mt-1">

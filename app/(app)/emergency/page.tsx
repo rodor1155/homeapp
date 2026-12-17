@@ -6,7 +6,7 @@ import EmergencyPlanClient from "./EmergencyPlanClient";
 export const metadata: Metadata = {
   title: appTitle("Emergency plan"),
   description:
-    "A household emergency plan for power cuts and outages — water, food and a checklist, kept on your device.",
+    "A household preparedness hub for power cuts and outages — supplies, a food plan, an outage simulator and a power-cut checklist, kept on your device.",
 };
 
 function first(value: string | string[] | undefined): string | null {

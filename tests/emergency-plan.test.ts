@@ -4,6 +4,8 @@ import {
   DEFAULT_DURATION,
   DEFAULT_HOUSEHOLD_SIZE,
   MAX_HOUSEHOLD_SIZE,
+  SCHEMA_VERSION,
+  WARM_ROOM_CHECKLIST_ITEMS,
   defaultReviewDate,
   drinkingWaterDaysCovered,
   drinkingWaterShortfallLitres,
@@ -91,6 +93,18 @@ describe("emptyPlan", () => {
       expect(plan.checklist[item.id]).toBe(false);
     }
   });
+
+  it("starts the warm room empty with a full unchecked checklist", () => {
+    const plan = emptyPlan();
+    expect(plan.warmRoom.room).toBe("");
+    expect(plan.warmRoom.reviewDate).toBe("");
+    expect(Object.keys(plan.warmRoom.checklist).sort()).toEqual(
+      WARM_ROOM_CHECKLIST_ITEMS.map((i) => i.id).sort(),
+    );
+    for (const item of WARM_ROOM_CHECKLIST_ITEMS) {
+      expect(plan.warmRoom.checklist[item.id]).toBe(false);
+    }
+  });
 });
 
 describe("sanitisePlan", () => {
@@ -139,6 +153,26 @@ describe("sanitisePlan", () => {
     expect(plan.savedAt).toBe(savedAt);
     expect(sanitisePlan({ savedAt: "garbage" }).savedAt).toBeNull();
   });
+
+  it("cleans the warm-room planner and defaults a missing one", () => {
+    const plan = sanitisePlan({
+      warmRoom: {
+        room: "  Living room  ",
+        reviewDate: "2026-12-01",
+        checklist: { oneRoom: true, layers: "yes", unknown: true },
+      },
+    });
+    expect(plan.warmRoom.room).toBe("Living room");
+    expect(plan.warmRoom.reviewDate).toBe("2026-12-01");
+    expect(plan.warmRoom.checklist.oneRoom).toBe(true);
+    expect(plan.warmRoom.checklist.layers).toBe(false); // strings ignored
+    expect("unknown" in plan.warmRoom.checklist).toBe(false);
+
+    const fresh = sanitisePlan({});
+    expect(fresh.warmRoom.room).toBe("");
+    expect(fresh.warmRoom.reviewDate).toBe("");
+    expect(fresh.warmRoom.checklist.oneRoom).toBe(false);
+  });
 });
 
 describe("change fingerprint", () => {
@@ -152,6 +186,106 @@ describe("change fingerprint", () => {
 
     const saved = { ...base, savedAt: "2026-02-01T00:00:00Z", updatedAt: "2026-02-01T00:00:00Z" };
     expect(planContentFingerprint(saved)).toBe(before);
+  });
+
+  it("changes when the v2 sections change", () => {
+    const base = emptyPlan(new Date("2026-01-01T00:00:00Z"));
+    const withItem = {
+      ...base,
+      preparedness: {
+        ...base.preparedness,
+      },
+    };
+    expect(planContentFingerprint(withItem)).toBe(planContentFingerprint(base));
+    const withOutage = {
+      ...base,
+      outage: { ...base.outage, durationHours: 72 },
+    };
+    expect(planContentFingerprint(withOutage)).not.toBe(planContentFingerprint(base));
+  });
+
+  it("changes when the warm room changes", () => {
+    const base = emptyPlan(new Date("2026-01-01T00:00:00Z"));
+    const withRoom = {
+      ...base,
+      warmRoom: { ...base.warmRoom, room: "Living room" },
+    };
+    expect(planContentFingerprint(withRoom)).not.toBe(planContentFingerprint(base));
+    const withTick = {
+      ...base,
+      warmRoom: {
+        ...base.warmRoom,
+        checklist: { ...base.warmRoom.checklist, layers: true },
+      },
+    };
+    expect(planContentFingerprint(withTick)).not.toBe(planContentFingerprint(base));
+  });
+});
+
+describe("v1 → current migration", () => {
+  it("preserves every v1 field and defaults the new sections", () => {
+    const v1 = {
+      version: 1,
+      householdSize: 4,
+      durationDays: 7,
+      drinkingWaterLitres: 36,
+      washingWaterLitres: 8,
+      foodPortions: 50,
+      checklist: { torch: true, radio: true },
+      reviewDate: "2027-03-01",
+      familyPlan: { meetingPlace: "Library", kitLocation: "Cupboard" },
+      updatedAt: "2026-12-01T09:00:00.000Z",
+      savedAt: "2026-12-02T09:00:00.000Z",
+    };
+    const plan = sanitisePlan(v1);
+    expect(plan.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(plan.householdSize).toBe(4);
+    expect(plan.durationDays).toBe(7);
+    expect(plan.drinkingWaterLitres).toBe(36);
+    expect(plan.washingWaterLitres).toBe(8);
+    expect(plan.foodPortions).toBe(50);
+    expect(plan.checklist.torch).toBe(true);
+    expect(plan.checklist.radio).toBe(true);
+    expect(plan.checklist.first_aid).toBe(false);
+    expect(plan.familyPlan.meetingPlace).toBe("Library");
+    expect(plan.familyPlan.kitLocation).toBe("Cupboard");
+    expect(plan.updatedAt).toBe("2026-12-01T09:00:00.000Z");
+    expect(plan.savedAt).toBe("2026-12-02T09:00:00.000Z");
+    // New sections exist and are empty/defaulted.
+    expect(plan.preparedness.inventory).toEqual([]);
+    expect(plan.outage.durationHours).toBeGreaterThanOrEqual(6);
+    expect(plan.foodPlanner.days).toHaveLength(7);
+    expect(plan.fuel.appliances).toEqual([]);
+    expect(plan.warmRoom.room).toBe("");
+    expect(plan.warmRoom.reviewDate).toBe("");
+    expect(plan.warmRoom.checklist.oneRoom).toBe(false);
+  });
+
+  it("preserves a v2 plan's warm room if present and defaults it if absent", () => {
+    const withWarmRoom = sanitisePlan({
+      version: 1,
+      warmRoom: {
+        room: "Kitchen",
+        reviewDate: "2026-12-10",
+        checklist: { layers: true, curtains: true },
+      },
+    });
+    expect(withWarmRoom.warmRoom.room).toBe("Kitchen");
+    expect(withWarmRoom.warmRoom.checklist.layers).toBe(true);
+    expect(withWarmRoom.warmRoom.checklist.curtains).toBe(true);
+
+    const withoutWarmRoom = sanitisePlan({ version: 1 });
+    expect(withoutWarmRoom.warmRoom.room).toBe("");
+  });
+
+  it("distinguishes unknown (null) from zero when sanitising stock", () => {
+    const plan = sanitisePlan({
+      outage: { phoneMah: 0, bankMah: null },
+      preparedness: { inventory: [{ id: "a", name: "Water", quantity: 0, category: "water" }] },
+    });
+    expect(plan.outage.phoneMah).toBe(0); // known zero
+    expect(plan.outage.bankMah).toBe(0); // unknown → defaulted to 0 sentinel
+    expect(plan.preparedness.inventory[0].quantity).toBe(0); // known zero
   });
 });
 
@@ -219,8 +353,61 @@ describe("buildFamilyPlanHtml", () => {
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<link");
     expect(html).not.toContain("src=");
-    expect(html).not.toContain("http://");
-    expect(html).not.toContain("https://");
+    // No network links — the document must work fully offline. tel: dial
+    // links are the only anchors and never need a network.
+    expect(html).not.toContain('href="http');
+    expect(html).not.toContain("href='http");
+    // Source URLs are still printed as plain text for reference.
+    expect(html).toContain("https://water.org.uk/customers/find-your-supplier");
+  });
+
+  it("prints the verified GB vs NI emergency numbers as dial links (UK only)", () => {
+    const html = buildFamilyPlanHtml(plan, options);
+    expect(html).toContain('href="tel:105"');
+    expect(html).toContain('href="tel:03457643643"');
+    expect(html).toContain('href="tel:0800111999"');
+    expect(html).toContain('href="tel:0800002001"');
+    expect(html).toContain("0800 111 999");
+    expect(html).toContain("0800 002 001");
+    expect(html).toContain(
+      "https://beready.campaign.gov.uk/be-informed-about-hazards/power-cuts/",
+    );
+    expect(html).toContain(
+      "https://www.maldon.gov.uk/info/20093/flooding_and_drainage/9406/power_cuts",
+    );
+
+    // US households never get UK numbers.
+    const us = buildFamilyPlanHtml(plan, { ...options, locale: "US" });
+    expect(us).not.toContain("105");
+    expect(us).not.toContain('href="tel:');
+  });
+
+  it("includes the warm room and review notes in the export", () => {
+    const withWarmRoom = {
+      ...plan,
+      warmRoom: {
+        ...plan.warmRoom,
+        room: "Living room",
+        reviewDate: "2026-12-01",
+        checklist: { ...plan.warmRoom.checklist, layers: true },
+      },
+      preparedness: {
+        ...plan.preparedness,
+        heatPlan: "Blankets and layers in the living room.",
+        hygienePlan: "Use the downstairs loo.",
+        waterPlan: "Fill the bath before it goes off.",
+      },
+    };
+    const html = buildFamilyPlanHtml(withWarmRoom, options);
+    expect(html).toContain("Warm room");
+    expect(html).toContain("Living room");
+    expect(html).toContain("2026-12-01");
+    expect(html).toContain("Pick one room to stay warm in");
+    expect(html).toContain("No outdoor stoves, BBQs or generators indoors");
+    expect(html).toContain("carbon monoxide");
+    expect(html).toContain("Review notes");
+    expect(html).toContain("Staying warm");
+    expect(html).toContain("Blankets and layers in the living room.");
   });
 
   it("includes the write-in spaces and the on-hand figures", () => {
@@ -250,5 +437,106 @@ describe("buildFamilyPlanHtml", () => {
     const us = buildFamilyPlanHtml(plan, { ...options, locale: "US" });
     expect(us).not.toContain("999");
     expect(us).toContain("local emergency number");
+  });
+});
+
+describe("buildFamilyPlanHtml sensitive notes", () => {
+  const planWithNotes = {
+    ...emptyPlan(new Date("2026-12-17T09:00:00Z")),
+    preparedness: {
+      ...emptyPlan().preparedness,
+      medicines: [
+        {
+          id: "med-1",
+          name: "Salbutamol",
+          kind: "prescription" as const,
+          amount: 2,
+          unit: "inhalers",
+          note: "Keep in Mum's bag",
+        },
+      ],
+      contacts: [
+        {
+          id: "contact-1",
+          name: "Jasmine",
+          role: "Neighbour",
+          phone: "07700 900123",
+          note: "Has a spare key and knows about the dog",
+        },
+      ],
+    },
+  };
+  const options = {
+    locale: "UK" as const,
+    householdName: "The Test Household",
+    generatedAt: "17 December 2026",
+  };
+
+  it("excludes medicine and contact notes by default", () => {
+    const html = buildFamilyPlanHtml(planWithNotes, options);
+    expect(html).toContain("Salbutamol");
+    expect(html).toContain("Jasmine");
+    expect(html).toContain("07700 900123");
+    expect(html).not.toContain("Keep in Mum's bag");
+    expect(html).not.toContain("Has a spare key");
+  });
+
+  it("includes notes only with explicit consent", () => {
+    const html = buildFamilyPlanHtml(planWithNotes, {
+      ...options,
+      includeSensitiveNotes: true,
+    });
+    expect(html).toContain("Keep in Mum's bag");
+    expect(html).toContain("Has a spare key and knows about the dog");
+  });
+});
+
+describe("buildFamilyPlanHtml offline completeness", () => {
+  const options = {
+    locale: "UK" as const,
+    householdName: "The Test Household",
+    generatedAt: "17 December 2026",
+  };
+
+  it("carries supplies, meal plan, heat and medicine names into the offline export", () => {
+    const plan = {
+      ...emptyPlan(new Date("2026-12-17T09:00:00Z")),
+      preparedness: {
+        ...emptyPlan().preparedness,
+        inventory: [
+          { id: "i1", name: "Torch", category: "light" as const, quantity: 2, perPerson: null, unit: "torches", reviewDate: "", optional: "" as const },
+        ],
+        medicines: [
+          { id: "m1", name: "Salbutamol", kind: "prescription" as const, amount: 2, unit: "inhalers", note: "Keep in Mum's bag" },
+        ],
+      },
+      foodPlanner: {
+        days: Array.from({ length: 7 }, (_, i) => ({
+          breakfast: { name: i === 0 ? "Porridge" : "", portions: i === 0 ? 2 : 0, kcal: i === 0 ? 320 : 0, proteinG: 0 },
+          lunch: { name: "", portions: 0, kcal: 0, proteinG: 0 },
+          dinner: { name: "", portions: 0, kcal: 0, proteinG: 0 },
+          snack: { name: "", portions: 0, kcal: 0, proteinG: 0 },
+        })),
+      },
+      warmRoom: {
+        ...emptyPlan().warmRoom,
+        room: "Living room",
+        checklist: { ...emptyPlan().warmRoom.checklist, layers: true },
+      },
+    };
+
+    const html = buildFamilyPlanHtml(plan, options);
+    // Supplies, meal plan and heat are present without any opt-in.
+    expect(html).toContain("Stored supplies");
+    expect(html).toContain("Torch");
+    expect(html).toContain("Food plan (7 days)");
+    expect(html).toContain("Porridge");
+    expect(html).toContain("Warm room");
+    expect(html).toContain("Living room");
+    // Medicine names travel offline; the note is opt-in only.
+    expect(html).toContain("Salbutamol");
+    expect(html).not.toContain("Keep in Mum's bag");
+    const withNotes = buildFamilyPlanHtml(plan, { ...options, includeSensitiveNotes: true });
+    expect(withNotes).toContain("Keep in Mum's bag");
   });
 });
