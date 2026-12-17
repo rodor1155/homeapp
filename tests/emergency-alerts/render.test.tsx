@@ -5,6 +5,12 @@ import { createRoot, type Root } from "react-dom/client";
 import AlertsClient from "@/app/(app)/emergency/alerts/AlertsClient";
 import type { AlertsPayload, ForecastResult } from "@/lib/emergency-alerts/types";
 
+// AlertsClient calls usePaywall() for its "See plans" button, which needs the
+// router; stub it so the component can render outside the App Router.
+vi.mock("@/components/PlanProvider", () => ({
+  usePaywall: () => async () => {},
+}));
+
 // jsdom doesn't advertise the act() environment flag, so set it explicitly.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -170,6 +176,30 @@ describe("AlertsClient", () => {
     expect(container.querySelector('button[type="button"]')).toBeTruthy();
     expect(container.textContent).toContain("Try again");
     expect(container.textContent).toContain("999");
+  });
+
+  it("shows the upgrade card, keeps official services, and never refetches on 402", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: "upgrade", code: "upgrade_required" }), {
+        status: 402,
+      })
+    );
+    globalThis.fetch = fetchMock;
+
+    const container = renderClient();
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Live alerts are part of Hearth Household");
+    });
+
+    expect(container.textContent).toContain("See plans");
+    // Immediate safety guidance stays free and visible.
+    expect(container.textContent).toContain("999");
+    expect(container.textContent).toContain("105");
+    expect(container.textContent).toContain("111");
+    expect(container.textContent).toContain("check-for-flooding.service.gov.uk");
+
+    // One fetch per endpoint, and no retry loop after the 402.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("renders the forecast day summary and hourly strip", async () => {
