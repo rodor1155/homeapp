@@ -29,6 +29,8 @@ export type PlanSummary = {
   /** Renewals the iPhone app will track; null is unlimited. */
   renewalLimit: number | null;
   householdId: string;
+  /** True when the household can open the live weather/forecast tools. */
+  liveFeeds: boolean;
 };
 
 const PlanContext = createContext<PlanSummary | null>(null);

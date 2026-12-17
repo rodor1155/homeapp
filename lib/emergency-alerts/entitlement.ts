@@ -37,3 +37,34 @@ export function isFullServiceEntitled(entitlements: Entitlements): boolean {
 /** Shown when a household has not paid for these full-service tools. */
 export const FULL_SERVICE_MESSAGE =
   "Live alerts and the 48-hour forecast are part of Hearth Household.";
+
+/**
+ * The subscription status to show next to the weather / live-feeds entry
+ * points (Home screen and the Emergency plan hub). Built on the same
+ * `isFullServiceEntitled` result the alert and forecast API routes enforce,
+ * so what the user sees always matches what the APIs will actually allow.
+ */
+export type LiveFeedsStatus = {
+  /** True when the household can open the live weather/forecast tools. */
+  entitled: boolean;
+  /** One-line status shown beside the entry points. */
+  label: string;
+  /** Longer explanation, shown when the household has not paid. */
+  detail: string;
+};
+
+export function liveFeedsStatus(entitled: boolean): LiveFeedsStatus {
+  return entitled
+    ? {
+        entitled: true,
+        label: "Included in your Hearth Household plan",
+        detail:
+          "Live weather, flood and emergency alerts and the 48-hour forecast are included.",
+      }
+    : {
+        entitled: false,
+        label: "Live weather and the 48-hour forecast need Hearth Household",
+        detail:
+          "Major incidents stay free — live weather, flood and emergency alerts plus the 48-hour forecast are part of Hearth Household.",
+      };
+}

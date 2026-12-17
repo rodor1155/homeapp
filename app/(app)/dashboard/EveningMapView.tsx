@@ -10,6 +10,7 @@ import type { WeekAheadModel } from "@/lib/week-ahead";
 import EveningMapBriefing from "./EveningMapBriefing";
 import EveningMapGreeting from "./EveningMapGreeting";
 import EmergencyPlanCard from "./EmergencyPlanCard";
+import LiveFeedsCard from "./LiveFeedsCard";
 import WhosWhereChips from "./WhosWhereChips";
 import { WHOS_WHERE_ENABLED } from "@/lib/whos-where";
 
@@ -78,6 +79,10 @@ export default function EveningMapView({
 
         <div className="px-4 pb-2">
           <EmergencyPlanCard />
+        </div>
+
+        <div className="px-4 pb-2">
+          <LiveFeedsCard />
         </div>
 
         {loadFault ? (
