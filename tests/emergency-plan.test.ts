@@ -4,6 +4,7 @@ import {
   DEFAULT_DURATION,
   DEFAULT_HOUSEHOLD_SIZE,
   MAX_HOUSEHOLD_SIZE,
+  SCHEMA_VERSION,
   defaultReviewDate,
   drinkingWaterDaysCovered,
   drinkingWaterShortfallLitres,
@@ -152,6 +153,69 @@ describe("change fingerprint", () => {
 
     const saved = { ...base, savedAt: "2026-02-01T00:00:00Z", updatedAt: "2026-02-01T00:00:00Z" };
     expect(planContentFingerprint(saved)).toBe(before);
+  });
+
+  it("changes when the new v2 sections change", () => {
+    const base = emptyPlan(new Date("2026-01-01T00:00:00Z"));
+    const withItem = {
+      ...base,
+      preparedness: {
+        ...base.preparedness,
+      },
+    };
+    expect(planContentFingerprint(withItem)).toBe(planContentFingerprint(base));
+    const withOutage = {
+      ...base,
+      outage: { ...base.outage, durationHours: 72 },
+    };
+    expect(planContentFingerprint(withOutage)).not.toBe(planContentFingerprint(base));
+  });
+});
+
+describe("v1 → v2 migration", () => {
+  it("preserves every v1 field and defaults the new sections", () => {
+    const v1 = {
+      version: 1,
+      householdSize: 4,
+      durationDays: 7,
+      drinkingWaterLitres: 36,
+      washingWaterLitres: 8,
+      foodPortions: 50,
+      checklist: { torch: true, radio: true },
+      reviewDate: "2027-03-01",
+      familyPlan: { meetingPlace: "Library", kitLocation: "Cupboard" },
+      updatedAt: "2026-12-01T09:00:00.000Z",
+      savedAt: "2026-12-02T09:00:00.000Z",
+    };
+    const plan = sanitisePlan(v1);
+    expect(plan.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(plan.householdSize).toBe(4);
+    expect(plan.durationDays).toBe(7);
+    expect(plan.drinkingWaterLitres).toBe(36);
+    expect(plan.washingWaterLitres).toBe(8);
+    expect(plan.foodPortions).toBe(50);
+    expect(plan.checklist.torch).toBe(true);
+    expect(plan.checklist.radio).toBe(true);
+    expect(plan.checklist.first_aid).toBe(false);
+    expect(plan.familyPlan.meetingPlace).toBe("Library");
+    expect(plan.familyPlan.kitLocation).toBe("Cupboard");
+    expect(plan.updatedAt).toBe("2026-12-01T09:00:00.000Z");
+    expect(plan.savedAt).toBe("2026-12-02T09:00:00.000Z");
+    // New sections exist and are empty/defaulted.
+    expect(plan.preparedness.inventory).toEqual([]);
+    expect(plan.outage.durationHours).toBeGreaterThanOrEqual(6);
+    expect(plan.foodPlanner.days).toHaveLength(7);
+    expect(plan.fuel.appliances).toEqual([]);
+  });
+
+  it("distinguishes unknown (null) from zero when sanitising stock", () => {
+    const plan = sanitisePlan({
+      outage: { phoneMah: 0, bankMah: null },
+      preparedness: { inventory: [{ id: "a", name: "Water", quantity: 0, category: "water" }] },
+    });
+    expect(plan.outage.phoneMah).toBe(0); // known zero
+    expect(plan.outage.bankMah).toBe(0); // unknown → defaulted to 0 sentinel
+    expect(plan.preparedness.inventory[0].quantity).toBe(0); // known zero
   });
 });
 

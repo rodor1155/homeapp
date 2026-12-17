@@ -19,7 +19,7 @@ export default function EmergencyPlanCard() {
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">Emergency plan</span>
           <span className="mt-0.5 block text-xs text-map-text-muted">
-            Water, food and a checklist for power cuts and outages.
+            Readiness, supplies, food plan and a power-cut simulator.
           </span>
         </span>
         <ChevronRight
