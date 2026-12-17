@@ -14,6 +14,7 @@ import {
   AppStoreVerificationError,
   verifyTransaction,
 } from "@/lib/appstore/verify";
+import { expireOpenCheckoutSessionsForHousehold } from "@/lib/billing";
 import { createAdminClient } from "@/lib/supabase-admin";
 import { createClient } from "@/lib/supabase-server";
 
@@ -101,6 +102,7 @@ export async function POST(request: Request) {
 
     let best: { entitled: boolean; endsAt: number | null; productId: string } | null =
       null;
+    const entitledHouseholds = new Set<string>();
 
     for (const { payload: transaction, environment } of verified) {
       const existing = await findAppStoreSubscription(
@@ -144,6 +146,7 @@ export async function POST(request: Request) {
         throw error;
       }
       const entitled = isAppStoreRowEntitled(row);
+      if (entitled) entitledHouseholds.add(householdId);
       const endsAt = accessEndsAt(row);
       if (
         !best ||
@@ -152,6 +155,13 @@ export async function POST(request: Request) {
       ) {
         best = { entitled, endsAt, productId: row.product_id };
       }
+    }
+
+    // The verified entitlement is recorded; now expire any open Stripe checkout
+    // so the household cannot also pay on the web. Best effort only — this
+    // never throws and so never blocks a purchase or restore response.
+    for (const householdId of entitledHouseholds) {
+      await expireOpenCheckoutSessionsForHousehold(householdId);
     }
 
     return Response.json({

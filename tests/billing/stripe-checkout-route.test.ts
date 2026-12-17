@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST } from "@/app/api/stripe/checkout/route";
 import {
@@ -9,6 +9,12 @@ import {
 const householdId = "hh_test_checkout";
 const userId = "user_test_checkout";
 const priceMonthly = "price_gbp_monthly_test";
+
+// A fixed instant on a whole UTC minute so the attempt bucket — and therefore
+// the idempotency key suffix — is deterministic across assertions.
+const FIXED_NOW = new Date("2026-12-17T10:00:00.000Z");
+const BUCKET = Math.floor(FIXED_NOW.getTime() / 1000);
+const EXPECTED_TRIAL_END = Math.floor(Date.UTC(2027, 0, 17, 10, 0, 0) / 1000);
 
 const loadHouseholdContext = vi.fn();
 const queryActiveMembership = vi.fn();
@@ -68,6 +74,8 @@ function postCheckout(body: Record<string, string> = { interval: "monthly" }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers();
+  vi.setSystemTime(FIXED_NOW);
   vi.stubEnv("STRIPE_PRICE_GBP_MONTHLY", priceMonthly);
   loadHouseholdContext.mockResolvedValue({
     supabase: {},
@@ -89,6 +97,11 @@ beforeEach(() => {
     stripe_subscription_id: "sub_synced",
     status: "active",
   });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe("POST /api/stripe/checkout owner gate", () => {
@@ -195,7 +208,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ customer: "cus_new", mode: "subscription" }),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-first_month_free`,
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-none-first_month_free-${BUCKET}`,
       }
     );
   });
@@ -218,7 +231,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-canceled-sub_old-none-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-canceled-sub_old-none-none-${BUCKET}`,
       }
     );
   });
@@ -251,8 +264,16 @@ describe("POST /api/stripe/checkout idempotency", () => {
     );
     expect(new Set(checkoutKeys).size).toBe(1);
     expect(checkoutKeys[0]).toBe(
-      `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-first_month_free`
+      `hearth-checkout-${householdId}-none-none-none-first_month_free-${BUCKET}`
     );
+
+    // The shared key is only meaningful if the bodies replay identically too:
+    // the trial_end is derived from the same bucket, never a wall-clock read.
+    const trialEnds = checkoutSessionsCreate.mock.calls.map(
+      (call) => (call[0] as { subscription_data: { trial_end: number } }).subscription_data.trial_end
+    );
+    expect(new Set(trialEnds).size).toBe(1);
+    expect(trialEnds[0]).toBe(EXPECTED_TRIAL_END);
   });
 
   it("starts a new checkout after an expired session (distinct idempotency scope)", async () => {
@@ -275,7 +296,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-cs_expired_prior-first_month_free`,
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-cs_expired_prior-first_month_free-${BUCKET}`,
       }
     );
   });
@@ -350,7 +371,7 @@ describe("POST /api/stripe/checkout App Store gate", () => {
         subscription_data: { metadata: { household_id: householdId } },
       }),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-none-none-${BUCKET}`,
       }
     );
   });
@@ -374,7 +395,7 @@ describe("POST /api/stripe/checkout first-month trial", () => {
         metadata: { household_id: householdId, trial_offer: "first_month_free" },
         subscription_data: expect.objectContaining({
           metadata: { household_id: householdId },
-          trial_end: expect.any(Number),
+          trial_end: EXPECTED_TRIAL_END,
         }),
       }),
       expect.anything()
@@ -421,7 +442,7 @@ describe("POST /api/stripe/checkout first-month trial", () => {
         subscription_data: { metadata: { household_id: householdId } },
       }),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-none-none-none-none-${BUCKET}`,
       }
     );
   });

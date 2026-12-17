@@ -5,7 +5,9 @@ import {
   hasAnyStripeSubscription,
   isFirstCheckoutTrialEligible,
   NO_TRIAL_OFFER,
+  trialAttemptBucketSeconds,
   trialForCheckout,
+  TRIAL_ATTEMPT_BUCKET_SECONDS,
 } from "@/lib/billing";
 import {
   addUtcMonths,
@@ -64,6 +66,29 @@ describe("first-checkout trial eligibility", () => {
 
 });
 
+describe("trialAttemptBucketSeconds", () => {
+  it("buckets to a whole UTC minute", () => {
+    const past = new Date(Date.UTC(2026, 11, 17, 10, 0, 30, 123));
+    expect(trialAttemptBucketSeconds(past)).toBe(
+      Math.floor(Date.UTC(2026, 11, 17, 10, 0, 0) / 1000)
+    );
+  });
+
+  it("returns the same bucket for any second within the minute", () => {
+    const start = new Date(Date.UTC(2026, 11, 17, 10, 0, 0));
+    const end = new Date(Date.UTC(2026, 11, 17, 10, 0, 59));
+    expect(trialAttemptBucketSeconds(start)).toBe(trialAttemptBucketSeconds(end));
+  });
+
+  it("advances the bucket once a full minute elapses", () => {
+    const before = new Date(Date.UTC(2026, 11, 17, 10, 0, 59));
+    const after = new Date(Date.UTC(2026, 11, 17, 10, 1, 0));
+    expect(trialAttemptBucketSeconds(after) - trialAttemptBucketSeconds(before)).toBe(
+      TRIAL_ATTEMPT_BUCKET_SECONDS
+    );
+  });
+});
+
 describe("trialForCheckout", () => {
   it("sets a trial_end for the first-month offer only", () => {
     const trial = trialForCheckout(FIRST_MONTH_TRIAL_OFFER);
@@ -75,6 +100,29 @@ describe("trialForCheckout", () => {
 
   it("offers no trial to an ineligible household", () => {
     expect(trialForCheckout(NO_TRIAL_OFFER)).toEqual({});
+  });
+
+  it("derives trial_end from the attempt bucket, so a retry replays the same trial", () => {
+    const bucket = trialAttemptBucketSeconds(
+      new Date(Date.UTC(2026, 11, 17, 10, 0, 0))
+    );
+    expect(trialForCheckout(FIRST_MONTH_TRIAL_OFFER, bucket)).toEqual(
+      trialForCheckout(FIRST_MONTH_TRIAL_OFFER, bucket)
+    );
+  });
+
+  it("sets trial_end exactly one calendar month after the bucket start", () => {
+    const bucket = Math.floor(Date.UTC(2026, 11, 17, 10, 0, 0) / 1000);
+    const trial = trialForCheckout(FIRST_MONTH_TRIAL_OFFER, bucket) as {
+      trial_end: number;
+    };
+    expect(trial.trial_end).toBe(
+      Math.floor(Date.UTC(2027, 0, 17, 10, 0, 0) / 1000)
+    );
+  });
+
+  it("keeps no trial as no trial regardless of the bucket", () => {
+    expect(trialForCheckout(NO_TRIAL_OFFER, 123456)).toEqual({});
   });
 });
 

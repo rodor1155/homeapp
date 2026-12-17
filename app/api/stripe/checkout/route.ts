@@ -19,6 +19,7 @@ import {
   saveSubscription,
   stripeIdempotencyKey,
   stripeSnapshotEventTime,
+  trialAttemptBucketSeconds,
   trialForCheckout,
   type BillingInterval,
   type TrialOffer,
@@ -159,9 +160,15 @@ export async function POST(request: Request) {
       (await hasAnyAppStoreSubscription(household.id));
     const offer: TrialOffer = everSubscribed ? NO_TRIAL_OFFER : FIRST_MONTH_TRIAL_OFFER;
 
+    // One deterministic UTC attempt bucket shared by the trial_end and the
+    // create idempotency key, so a retry that lands in the same bucket replays
+    // the exact same request body and key even when the Stripe list is stale.
+    const attemptBucketSeconds = trialAttemptBucketSeconds();
+
     const { open: reusable, latest } = await findCheckoutSessionsForPrice(
       stripe,
       customerId,
+      household.id,
       price,
       offer
     );
@@ -169,7 +176,7 @@ export async function POST(request: Request) {
       return Response.json({ url: reusable.url });
     }
 
-    const trial = trialForCheckout(offer);
+    const trial = trialForCheckout(offer, attemptBucketSeconds);
 
     const session = await stripe.checkout.sessions.create(
       {
@@ -185,17 +192,20 @@ export async function POST(request: Request) {
         allow_promotion_codes: true,
       },
       {
-        // Status + subscription id + offer in the key so a legitimate
-        // resubscribe after cancel, or a changed offer, is not deduped against
-        // an earlier attempt.
+        // Household attempt scope (status + subscription id + latest session +
+        // offer + attempt bucket), not price: a concurrent request for the
+        // other plan reuses the same key, so Stripe refuses the second instead
+        // of minting a second payable link, and a legitimate resubscribe after
+        // cancel, a changed offer, or a later attempt is not deduped against an
+        // earlier one.
         idempotencyKey: stripeIdempotencyKey(
           "checkout",
           household.id,
           checkoutCreateIdempotencyExtra(
-            price,
             existing,
             latest?.id ?? null,
-            offer
+            offer,
+            attemptBucketSeconds
           )
         ),
       }
