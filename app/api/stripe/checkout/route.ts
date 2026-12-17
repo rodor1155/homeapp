@@ -4,9 +4,13 @@ import {
   checkoutCreateIdempotencyExtra,
   findCheckoutSessionsForPrice,
   findPayingStripeSubscription,
+  FIRST_MONTH_TRIAL_OFFER,
+  hasAnyStripeSubscription,
+  isFirstCheckoutTrialEligible,
   isStripeConfigured,
   isStripeRowEntitled,
   loadSubscription,
+  NO_TRIAL_OFFER,
   patchFromSubscription,
   planKeyFor,
   priceIdFor,
@@ -14,14 +18,15 @@ import {
   saveSubscription,
   stripeIdempotencyKey,
   stripeSnapshotEventTime,
+  trialForCheckout,
   type BillingInterval,
+  type TrialOffer,
 } from "@/lib/billing";
 import { loadHouseholdContext, queryActiveMembership } from "@/lib/household";
 import {
   isNativeShellRequest,
   WEB_CHECKOUT_BLOCKED_MESSAGE,
 } from "@/lib/native-shell-request";
-import { YEARLY_TRIAL_DAYS } from "@/lib/plan";
 
 export const runtime = "nodejs";
 
@@ -129,21 +134,25 @@ export async function POST(request: Request) {
       return Response.json({ error: CHECKOUT_ALREADY_SUBSCRIBED }, { status: 409 });
     }
 
+    // One calendar month free, on either interval, but only the first time a
+    // household subscribes — a cancelled or expired subscription keeps it
+    // ineligible, exactly as on the App Store, so the offer cannot repeat.
+    const everSubscribed =
+      !isFirstCheckoutTrialEligible(existing) ||
+      (await hasAnyStripeSubscription(stripe, customerId));
+    const offer: TrialOffer = everSubscribed ? NO_TRIAL_OFFER : FIRST_MONTH_TRIAL_OFFER;
+
     const { open: reusable, latest } = await findCheckoutSessionsForPrice(
       stripe,
       customerId,
-      price
+      price,
+      offer
     );
     if (reusable?.url) {
       return Response.json({ url: reusable.url });
     }
 
-    // The trial is for a household's first subscription only, as it is on
-    // the App Store, so cancelling and subscribing again does not repeat it.
-    const trial =
-      interval === "yearly" && !existing?.stripe_subscription_id
-        ? { trial_period_days: YEARLY_TRIAL_DAYS }
-        : {};
+    const trial = trialForCheckout(offer);
 
     const session = await stripe.checkout.sessions.create(
       {
@@ -152,19 +161,25 @@ export async function POST(request: Request) {
         line_items: [{ price, quantity: 1 }],
         // Both, because the row may not exist yet when the event arrives.
         client_reference_id: household.id,
-        metadata: { household_id: household.id },
+        metadata: { household_id: household.id, trial_offer: offer },
         subscription_data: { metadata: { household_id: household.id }, ...trial },
         success_url: returnUrl("/settings?billing=success"),
         cancel_url: returnUrl("/settings"),
         allow_promotion_codes: true,
       },
       {
-        // Status + subscription id in the key so a legitimate resubscribe after
-        // cancel is not deduped against an earlier attempt the same day.
+        // Status + subscription id + offer in the key so a legitimate
+        // resubscribe after cancel, or a changed offer, is not deduped against
+        // an earlier attempt.
         idempotencyKey: stripeIdempotencyKey(
           "checkout",
           household.id,
-          checkoutCreateIdempotencyExtra(price, existing, latest?.id ?? null)
+          checkoutCreateIdempotencyExtra(
+            price,
+            existing,
+            latest?.id ?? null,
+            offer
+          )
         ),
       }
     );

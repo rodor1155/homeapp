@@ -14,6 +14,7 @@ const saveSubscription = vi.fn();
 const createStripeClient = vi.fn();
 const findPayingStripeSubscription = vi.fn();
 const findCheckoutSessionsForPrice = vi.fn();
+const hasAnyStripeSubscription = vi.fn();
 const patchFromSubscription = vi.fn();
 
 vi.mock("@/lib/household", () => ({
@@ -36,6 +37,8 @@ vi.mock("@/lib/billing", async (importOriginal) => {
       findPayingStripeSubscription(...args),
     findCheckoutSessionsForPrice: (...args: unknown[]) =>
       findCheckoutSessionsForPrice(...args),
+    hasAnyStripeSubscription: (...args: unknown[]) =>
+      hasAnyStripeSubscription(...args),
     patchFromSubscription: (...args: unknown[]) =>
       patchFromSubscription(...args),
   };
@@ -67,6 +70,7 @@ beforeEach(() => {
   saveSubscription.mockResolvedValue({ error: null, applied: true });
   findPayingStripeSubscription.mockResolvedValue(null);
   findCheckoutSessionsForPrice.mockResolvedValue({ open: null, latest: null });
+  hasAnyStripeSubscription.mockResolvedValue(false);
   patchFromSubscription.mockReturnValue({
     stripe_subscription_id: "sub_synced",
     status: "active",
@@ -177,7 +181,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.objectContaining({ customer: "cus_new", mode: "subscription" }),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-first_month_free`,
       }
     );
   });
@@ -200,7 +204,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-canceled-sub_old-none`,
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-canceled-sub_old-none-none`,
       }
     );
   });
@@ -215,7 +219,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
       checkout: { sessions: { create: checkoutSessionsCreate } },
     });
 
-  const [first, second] = await Promise.all([postCheckout(), postCheckout()]);
+    const [first, second] = await Promise.all([postCheckout(), postCheckout()]);
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
@@ -233,7 +237,7 @@ describe("POST /api/stripe/checkout idempotency", () => {
     );
     expect(new Set(checkoutKeys).size).toBe(1);
     expect(checkoutKeys[0]).toBe(
-      `hearth-checkout-${householdId}-${priceMonthly}-none-none-none`
+      `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-first_month_free`
     );
   });
 
@@ -257,7 +261,78 @@ describe("POST /api/stripe/checkout idempotency", () => {
     expect(checkoutSessionsCreate).toHaveBeenCalledWith(
       expect.anything(),
       {
-        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-cs_expired_prior`,
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-cs_expired_prior-first_month_free`,
+      }
+    );
+  });
+});
+
+describe("POST /api/stripe/checkout first-month trial", () => {
+  it("offers one free month on a first monthly checkout", async () => {
+    const customersCreate = vi.fn().mockResolvedValue({ id: "cus_new" });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/trial" });
+    createStripeClient.mockReturnValue({
+      customers: { create: customersCreate },
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout({ interval: "monthly" });
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { household_id: householdId, trial_offer: "first_month_free" },
+        subscription_data: expect.objectContaining({
+          metadata: { household_id: householdId },
+          trial_end: expect.any(Number),
+        }),
+      }),
+      expect.anything()
+    );
+  });
+
+  it("offers one free month on a first yearly checkout too", async () => {
+    const customersCreate = vi.fn().mockResolvedValue({ id: "cus_new" });
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/trial-yearly" });
+    createStripeClient.mockReturnValue({
+      customers: { create: customersCreate },
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout({ interval: "yearly" });
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscription_data: expect.objectContaining({
+          trial_end: expect.any(Number),
+        }),
+      }),
+      expect.anything()
+    );
+  });
+
+  it("does not offer a trial to a household whose Stripe customer already has a subscription", async () => {
+    loadSubscription.mockResolvedValue({ stripe_customer_id: "cus_existing" });
+    hasAnyStripeSubscription.mockResolvedValue(true);
+    const checkoutSessionsCreate = vi
+      .fn()
+      .mockResolvedValue({ url: "https://checkout.stripe.com/no-trial" });
+    createStripeClient.mockReturnValue({
+      checkout: { sessions: { create: checkoutSessionsCreate } },
+    });
+
+    const response = await postCheckout();
+    expect(response.status).toBe(200);
+    expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { household_id: householdId, trial_offer: "none" },
+        subscription_data: { metadata: { household_id: householdId } },
+      }),
+      {
+        idempotencyKey: `hearth-checkout-${householdId}-${priceMonthly}-none-none-none-none`,
       }
     );
   });

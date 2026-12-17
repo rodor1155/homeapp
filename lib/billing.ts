@@ -5,7 +5,7 @@ import { isAppStoreConfigured } from "@/lib/appstore/config";
 import { accessEndsAt } from "@/lib/appstore/entitlement";
 import { loadActiveAppStoreSubscription } from "@/lib/appstore/subscriptions";
 import type { Locale } from "@/lib/household";
-import { FREE_RENEWAL_LIMIT } from "@/lib/plan";
+import { firstMonthTrialEndSeconds, FREE_RENEWAL_LIMIT } from "@/lib/plan";
 import { isReviewDemoEmail } from "@/lib/review-demo";
 import { createAdminClient } from "@/lib/supabase-admin";
 
@@ -212,6 +212,46 @@ export function isStaleStripeEvent(
 export const CHECKOUT_ALREADY_SUBSCRIBED =
   "This household already has an active subscription. Use Manage billing below to change your plan or payment method.";
 
+/** Which offer a checkout session carries. Recorded on the session's metadata so
+   a stale session minted under a previous offer is never reused. */
+export type TrialOffer = "first_month_free" | "none";
+
+export const FIRST_MONTH_TRIAL_OFFER: TrialOffer = "first_month_free";
+export const NO_TRIAL_OFFER: TrialOffer = "none";
+
+/**
+ * True when a household has never had a Stripe subscription, so its next
+ * checkout is the first — and the only one that may start with a free month.
+ * The stored subscription id is definitive: it is set on the first subscription
+ * webhook and never cleared, so a resubscribe or an expired subscription keeps
+ * the household ineligible.
+ */
+export function isFirstCheckoutTrialEligible(
+  existing: Pick<SubscriptionRow, "stripe_subscription_id"> | null | undefined
+): boolean {
+  return !existing?.stripe_subscription_id;
+}
+
+/** Any subscription at all on the customer — including a cancelled or expired
+   one — so a resubscriber whose row lost its reference is not promised a second
+   free month. */
+export async function hasAnyStripeSubscription(
+  stripe: Stripe,
+  customerId: string
+): Promise<boolean> {
+  const page = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
+  return page.data.length > 0;
+}
+
+/** The `subscription_data` trial fields for a checkout session under `offer`. */
+export function trialForCheckout(
+  offer: TrialOffer
+): { trial_end: number } | Record<string, never> {
+  return offer === FIRST_MONTH_TRIAL_OFFER
+    ? { trial_end: firstMonthTrialEndSeconds() }
+    : {};
+}
+
 /**
  * A paying subscription on the customer in Stripe. Listed separately because
  * Stripe's list filter accepts one status at a time.
@@ -240,9 +280,14 @@ export type CheckoutSessionsForPrice = {
 
 function sessionMatchesSubscriptionPrice(
   session: Stripe.Checkout.Session,
-  priceId: string
+  priceId: string,
+  offer: TrialOffer
 ): boolean {
   if (session.mode !== "subscription") return false;
+  // Only reuse a session minted under the same offer. Sessions created before
+  // offers were recorded carry no `trial_offer` metadata and never match, so a
+  // stale 7-day-trial session is not handed back under the new offer.
+  if (session.metadata?.trial_offer !== offer) return false;
   const items = session.line_items?.data ?? [];
   return items.some((item) => item.price?.id === priceId);
 }
@@ -251,11 +296,13 @@ function sessionMatchesSubscriptionPrice(
  * Lists recent checkout sessions once: reuse an open session for double-taps,
  * and scope create idempotency from the latest attempt so a deliberate retry
  * after an abandoned/expired checkout is not pinned to Stripe's 24h replay.
+ * Only sessions for the same price and offer are considered.
  */
 export async function findCheckoutSessionsForPrice(
   stripe: Stripe,
   customerId: string,
-  priceId: string
+  priceId: string,
+  offer: TrialOffer = NO_TRIAL_OFFER
 ): Promise<CheckoutSessionsForPrice> {
   const page = await stripe.checkout.sessions.list({
     customer: customerId,
@@ -265,7 +312,7 @@ export async function findCheckoutSessionsForPrice(
   let latest: Stripe.Checkout.Session | null = null;
   let open: Stripe.Checkout.Session | null = null;
   for (const session of page.data) {
-    if (!sessionMatchesSubscriptionPrice(session, priceId)) continue;
+    if (!sessionMatchesSubscriptionPrice(session, priceId, offer)) continue;
     if (!latest) latest = session;
     if (session.status === "open" && session.url && !open) open = session;
   }
@@ -282,16 +329,18 @@ export async function findOpenCheckoutSessionForPrice(
   return open;
 }
 
-/** Stripe idempotency `extra` segment for checkout.session.create. */
+/** Stripe idempotency `extra` segment for checkout.session.create. The offer is
+   part of the scope so a changed offer is never replayed as an old one. */
 export function checkoutCreateIdempotencyExtra(
   priceId: string,
   existing: Pick<
     SubscriptionRow,
     "status" | "stripe_subscription_id"
   > | null,
-  latestCheckoutSessionId: string | null
+  latestCheckoutSessionId: string | null,
+  offer: TrialOffer = NO_TRIAL_OFFER
 ): string {
-  return `${priceId}-${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}-${latestCheckoutSessionId ?? "none"}`;
+  return `${priceId}-${existing?.status ?? "none"}-${existing?.stripe_subscription_id ?? "none"}-${latestCheckoutSessionId ?? "none"}-${offer}`;
 }
 
 export function stripeIdempotencyKey(kind: string, householdId: string, extra = ""): string {

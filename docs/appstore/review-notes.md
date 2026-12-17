@@ -42,7 +42,7 @@ Notes (paste and adjust):
 >
 > **Demo data.** The demo household ("The Ashworths") has family members, schools, dates, shopping lists, routines, a meal plan and a timetable already entered.
 >
-> **Free plan and subscription (Hearth Household, auto-renewable, monthly and yearly, 7-day free trial on yearly).** Without a subscription the app is free for one person, who can track up to 5 renewals, scanning included. The subscription adds sharing the household, unlimited renewals, the private document vault and adding family dates; the paywall opens when a free account adds a sixth renewal, invites someone, opens the Documents tab of the vault or adds a family date. Open Settings ▸ Plan. The demo account already has the full plan so every feature can be reviewed without paying; tap "See subscription options" there to open the paywall and make a sandbox purchase. Any other account sees "See plans" and "Restore purchases" in the same place.
+> **Free plan and subscription (Hearth Household, auto-renewable, monthly and yearly, first month free on both).** Without a subscription the app is free for one person, who can track up to 5 renewals, scanning included. The subscription adds sharing the household, unlimited renewals, the private document vault and adding family dates; the paywall opens when a free account adds a sixth renewal, invites someone, opens the Documents tab of the vault or adds a family date. Open Settings ▸ Plan. The demo account already has the full plan so every feature can be reviewed without paying; tap "See subscription options" there to open the paywall and make a sandbox purchase. Any other account sees "See plans" and "Restore purchases" in the same place.
 >
 > **Documents.** Open Documents and add one by scanning, or by choosing a photo or PDF. Documents are stored only on the device and in the user's own iCloud, end-to-end encrypted; they never reach our servers. iCloud must be signed in on the test device for sync, but adding a document works without it.
 >
@@ -57,7 +57,7 @@ Notes (paste and adjust):
 - `REVIEW_DEMO_EMAIL` is set on Vercel and the account signs in.
 - `APPSTORE_APP_APPLE_ID` is set on Vercel (otherwise billing is off and the Plan card shows no paywall), the two migrations are applied, and both subscription products are "Ready to Submit" and attached to the version.
 - A sandbox purchase on TestFlight flips a normal account to "You are on Hearth Household", and Restore purchases works on a second install.
-- The yearly product has a 7-day free trial introductory offer in App Store Connect. The paywall only mentions a trial when StoreKit offers one to that Apple Account, so without it the yearly plan is simply shown at its price.
+- Both subscription products have a one-month free trial introductory offer in App Store Connect (see `docs/appstore/one-month-intro-launch-checklist.md`). The paywall only mentions a trial when StoreKit offers one to that Apple Account, so without it a plan is simply shown at its price.
 - A normal account with no subscription can add five renewals and is shown the paywall on the sixth; the demo account is not limited.
 - Nothing in the iPhone app mentions paying on the web or names a card processor (Settings ▸ Plan, the export message, the privacy policy).
 - Optional hardening: set `x-hearth-native-shell: 1` on WKWebView requests so `/api/stripe/*` refuses checkout from the shell (see `lib/native-shell-request.ts` and `docs/appstore/guideline-311-audit.md`).
