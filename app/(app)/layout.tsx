@@ -3,6 +3,7 @@ import NativeStoreSync from "@/components/NativeStoreSync";
 import PlanProvider from "@/components/PlanProvider";
 import ShellRouter from "@/components/ShellRouter";
 import { getEntitlements } from "@/lib/billing";
+import { isFullServiceEntitled } from "@/lib/emergency-alerts/entitlement";
 import { requireOnboarded } from "@/lib/household";
 
 /**
@@ -34,6 +35,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         canAddFamilyDates: entitlements.canAddFamilyDates,
         renewalLimit: entitlements.renewalLimit,
         householdId: household.id,
+        liveFeeds: isFullServiceEntitled(entitlements),
       }}
     >
       <ShellRouter user={user} householdName={household.name}>

@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BellRing,
   Check,
+  CloudSun,
   Download,
   Minus,
   Plus,
   PlugZap,
   Printer,
+  Siren,
   Users,
 } from "lucide-react";
+import LiveFeedsLinks from "@/components/LiveFeedsLinks";
 import { Card, Field } from "@/components/ui";
 import {
   CHECKLIST_ITEMS,
@@ -361,6 +363,18 @@ export default function EmergencyPlanClient({
         <PlugZap size={17} strokeWidth={2} aria-hidden />
         Power cut now
       </button>
+
+      {/* Live feeds stay one tap away from every tab. */}
+      <div className="flex gap-2">
+        <Link href="/emergency/alerts" className="btn-quiet flex-1">
+          <CloudSun size={15} strokeWidth={2} aria-hidden />
+          Weather &amp; alerts
+        </Link>
+        <Link href="/emergency/incidents" className="btn-quiet flex-1">
+          <Siren size={15} strokeWidth={2} aria-hidden />
+          Live incidents
+        </Link>
+      </div>
 
       {view === "readiness" ? (
         <div className="flex flex-col gap-4">
@@ -794,31 +808,17 @@ export default function EmergencyPlanClient({
       {view === "alerts" ? (
         <div className="flex flex-col gap-4">
           <Card title="Live alerts">
-            <div className="flex items-start gap-3">
-              <span
-                aria-hidden
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-pill bg-ochre-tint text-ochre"
-              >
-                <BellRing size={22} strokeWidth={2} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-ink">
-                  Outage and weather alerts for your area are on the{" "}
-                  <Link href="/emergency/alerts" className="text-action">
-                    Live alerts
-                  </Link>{" "}
-                  page, and reported incidents are on the{" "}
-                  <Link href="/emergency/incidents" className="text-action">
-                    Incidents
-                  </Link>{" "}
-                  page.
-                </p>
-                <p className="mt-1 text-xs text-ink-faint">
-                  Both need an internet connection to refresh — while you&rsquo;re
-                  offline they&rsquo;ll show what was last loaded. Your readiness
-                  plan and &ldquo;Power cut now&rdquo; steps keep working offline.
-                </p>
-              </div>
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-ink-soft">
+                Outage and weather alerts for your area are one tap away, and
+                major incidents are listed separately.
+              </p>
+              <LiveFeedsLinks variant="hub" />
+              <p className="text-xs text-ink-faint">
+                Both need an internet connection to refresh — while you&rsquo;re
+                offline they&rsquo;ll show what was last loaded. Your readiness
+                plan and &ldquo;Power cut now&rdquo; steps keep working offline.
+              </p>
             </div>
           </Card>
         </div>
