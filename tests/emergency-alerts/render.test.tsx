@@ -97,8 +97,8 @@ const forecastPayload: ForecastResult = {
   locationLabel: "London",
   fetchedAt: "2026-12-17T10:00:00Z",
   generatedAt: "2026-12-17T10:00:00Z",
-  attributionUrl: "https://open-meteo.com/en/attribution",
-  note: "Powered by Open-Meteo.",
+  attributionUrl: "https://developer.apple.com/weatherkit/data-source-attribution/",
+  note: "Weather data provided by \uF8FFWeather. Use it as a guide, not a guarantee.",
   hours: [
     {
       time: "2026-12-17T09:00",
@@ -215,7 +215,7 @@ describe("AlertsClient", () => {
       expect(container.querySelector('[aria-label="Hourly forecast"]')).toBeTruthy();
     });
     expect(container.textContent).toContain("London");
-    expect(container.textContent).toContain("Powered by Open-Meteo");
+    expect(container.textContent).toContain("Weather data provided by");
   });
 
   it("renders the grid-frequency metric and its required BMRS attribution", async () => {

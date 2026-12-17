@@ -5,7 +5,7 @@
  * billing switched off it answers "paid / unconfigured" so turning billing on
  * later never takes something away. These two tools are different — they pull
  * live, metered feeds from third parties (Met Office, the Environment Agency,
- * GOV.UK and the commercial Open-Meteo forecast), so they are full-service and
+ * GOV.UK and the WeatherKit 48-hour forecast), so they are full-service and
  * must only ever be fetched for a household that is actually paying.
  *
  * Allowed: an active or trialing Stripe subscription, an App Store

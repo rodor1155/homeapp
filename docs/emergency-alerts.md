@@ -18,7 +18,7 @@ not just a page of links.
 | Heat-health alerts | UK Health Security Agency | `https://www.gov.uk/guidance/heat-health-alerting-system` | Official link only | Open Government Licence v3 |
 | Cold-health alerts | UK Health Security Agency | `https://www.gov.uk/government/collections/cold-weather-and-health` | Official link only | Open Government Licence v3 |
 | National grid frequency | Elexon (BMRS) | `https://data.elexon.co.uk/bmrs/api/v1/system/frequency?from=…&to=…&format=json` (keyless) | Live | “Contains BMRS data © Elexon Limited copyright and database right \[year\].” (shown, with the licence link) |
-| 48-hour forecast | Open-Meteo | `https://customer-api.open-meteo.com/v1/forecast` (commercial) | Optional key | Open-Meteo attribution (shown in the UI) |
+| 48-hour forecast | Apple WeatherKit | `https://weatherkit.apple.com/api/v1/weather/en-GB/{lat}/{lon}` (REST v1) | Optional credentials | Apple Weather trademark + [data-source attribution](https://developer.apple.com/weatherkit/data-source-attribution/) (shown in the UI) |
 
 Every source is timestamped, attributed, and separated into **active**
 (warnings in force), **clear** (checked, nothing in force), **live** (purely
@@ -43,29 +43,38 @@ The grid frequency is a **live, keyless** informational metric:
   `https://www.elexon.co.uk/bsc/data/balancing-mechanism-reporting-agent/copyright-licence-bmrs-data/`.
   Both are rendered in the UI.
 
-## Forecast (Open-Meteo)
+## Forecast (Apple WeatherKit)
 
-The forecast uses the **commercial** Open-Meteo endpoint only:
+The forecast uses the **WeatherKit REST API v1** on the server only:
 
-- `https://customer-api.open-meteo.com/v1/forecast`
-- Requests the **next 48 hours** (`forecast_hours=48`, not a midnight-aligned
-  `forecast_days` window) and asks for hours in **UTC** (`timezone=UTC`). The
-  client renders them in **Europe/London, including daylight saving**.
-- Optional server secret `OPEN_METEO_API_KEY`. There is no free Open-Meteo
-  endpoint anywhere in the codebase, and the key never reaches the client or
-  the logs — the browser only sees the parsed, rounded forecast.
-- At most ten hourly variables are requested (see
-  `FORECAST_HOURLY_VARIABLES` in `lib/emergency-alerts/forecast.ts`).
+- `https://weatherkit.apple.com/api/v1/weather/en-GB/{latitude}/{longitude}`
+- Query: `dataSets=forecastHourly`, `country=GB`, `timezone=Europe/London`,
+  `hourlyStart` (start of the current UTC hour, ISO), `hourlyEnd` (`hourlyStart`
+  + 48 hours). See `lib/emergency-alerts/forecast.ts`.
+- Server-only env vars: `WEATHERKIT_PRIVATE_KEY` (PKCS#8 `.p8` PEM, `\n` escapes
+  allowed), `WEATHERKIT_KEY_ID`, `WEATHERKIT_TEAM_ID`, `WEATHERKIT_SERVICE_ID`.
+  The route mints a short-lived ES256 JWT per request; secrets never reach the
+  client or logs.
 - Coordinates are the coarse one-decimal-place areas from
   `lib/emergency-alerts/locations.ts` — never an address or precise location.
-- The route caches each canonical area for at least one hour and rate-limits per
-  user (`app/api/emergency/alerts/forecast/route.ts`).
-- **No key set** → the UI shows the Met Office local forecast link instead
-  (labelled, calm). No payment, key request or external setup is needed to use
-  the rest of the dashboard.
+- WeatherKit `conditionCode` values are mapped to WMO-like codes for display only
+  (an approximation for existing icons).
+- **Quota**: Apple Developer Program membership includes WeatherKit REST usage
+  (currently 500,000 calls/month on standard tiers — check Apple’s docs for your
+  account).
+- **Attribution**: UI shows Apple’s required Weather data line (including the
+  Apple logo glyph before “Weather”) and links to
+  `https://developer.apple.com/weatherkit/data-source-attribution/`.
+- The route still caches each canonical area for at least one hour, rate-limits per
+  user, and gates on paid household entitlements — unchanged
+  (`app/api/emergency/alerts/forecast/route.ts`).
+- **Credentials not set** → the UI shows the Met Office local forecast link instead
+  (labelled, calm). No payment or external setup is needed to use the rest of the
+  dashboard.
 
-To enable the live forecast, set the server-only secret `OPEN_METEO_API_KEY`
-on the deployment (Vercel).
+To enable the live forecast, set the four `WEATHERKIT_*` variables on the
+deployment (Vercel). Create a WeatherKit key and Services ID in Apple Developer
+→ Certificates, Identifiers & Profiles.
 
 ## Areas & flood scope
 
@@ -126,4 +135,4 @@ on the deployment (Vercel).
 - GOV.UK Emergency Alerts: `https://www.gov.uk/alerts`
 - Elexon BMRS system frequency: `https://bmrs.elexon.co.uk/api-documentation/endpoint/system/frequency`
 - Elexon BMRS licence: `https://www.elexon.co.uk/bsc/data/balancing-mechanism-reporting-agent/copyright-licence-bmrs-data/`
-- Open-Meteo commercial API: `https://open-meteo.com/` (customer API)
+- Apple WeatherKit: `https://developer.apple.com/weatherkit/` (REST + attribution)
