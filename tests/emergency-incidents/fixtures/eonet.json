@@ -1,0 +1,112 @@
+{
+  "title": "EONET Events",
+  "description": "Natural events from EONET.",
+  "link": "https://eonet.gsfc.nasa.gov/api/v3/events",
+  "events": [
+    {
+      "id": "EONET_27099",
+      "title": "M 5.4 - Gansu, China",
+      "description": "A moderate earthquake in Gansu province, China.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_27099",
+      "closed": null,
+      "categories": [{ "id": "earthquakes", "title": "Earthquakes" }],
+      "sources": [
+        { "id": "USGS", "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000u61t" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": 5.4,
+          "magnitudeUnit": "M",
+          "date": "2026-12-14T01:00:00Z",
+          "type": "Point",
+          "coordinates": [105.37, 35.84]
+        }
+      ]
+    },
+    {
+      "id": "EONET_27088",
+      "title": "Tropical Cyclone Yani",
+      "description": "Tropical cyclone tracking west across the Pacific.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_27088",
+      "closed": null,
+      "categories": [{ "id": "severeStorms", "title": "Severe Storms" }],
+      "sources": [
+        { "id": "JTWC", "url": "https://www.metoc.navy.mil/jtwc/products/sh0727.tcw" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": 35,
+          "magnitudeUnit": "kts",
+          "date": "2026-12-12T00:00:00Z",
+          "type": "Point",
+          "coordinates": [-171.1, -7.6]
+        },
+        {
+          "magnitudeValue": 70,
+          "magnitudeUnit": "kts",
+          "date": "2026-12-13T06:00:00Z",
+          "type": "Point",
+          "coordinates": [-167.2, -8.7]
+        }
+      ]
+    },
+    {
+      "id": "EONET_27091",
+      "title": "Wildfires - Northern California",
+      "description": "Active wildfires across northern California.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_27091",
+      "closed": null,
+      "categories": [{ "id": "wildfires", "title": "Wildfires" }],
+      "sources": [
+        { "id": "CalOES", "url": "https://www.caloes.ca.gov" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": null,
+          "magnitudeUnit": null,
+          "date": "2026-12-15T00:00:00Z",
+          "type": "Point",
+          "coordinates": [-122.4, 38.6]
+        }
+      ]
+    },
+    {
+      "id": "EONET_27092",
+      "title": "Kilauea Volcano",
+      "description": "Elevated activity at Kilauea volcano, Hawaii.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_27092",
+      "closed": null,
+      "categories": [{ "id": "volcanoes", "title": "Volcanoes" }],
+      "sources": [
+        { "id": "HVO", "url": "https://www.usgs.gov/volcanoes/kilauea" }
+      ],
+      "geometry": [
+        {
+          "magnitudeValue": null,
+          "magnitudeUnit": null,
+          "date": "2026-12-16T00:00:00Z",
+          "type": "Point",
+          "coordinates": [-155.29, 19.42]
+        }
+      ]
+    },
+    {
+      "id": "EONET_27093",
+      "title": "Closed historic event",
+      "description": "This one is closed and must be ignored.",
+      "link": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET_27093",
+      "closed": "2026-12-01T00:00:00Z",
+      "categories": [{ "id": "floods", "title": "Floods" }],
+      "sources": [],
+      "geometry": [
+        {
+          "magnitudeValue": null,
+          "magnitudeUnit": null,
+          "date": "2026-11-30T00:00:00Z",
+          "type": "Point",
+          "coordinates": [0, 0]
+        }
+      ]
+    }
+  ]
+}

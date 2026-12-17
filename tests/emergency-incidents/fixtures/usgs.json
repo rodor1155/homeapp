@@ -1,0 +1,53 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "generated": 1797520985000,
+    "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_week.geojson",
+    "title": "USGS Significant Earthquakes, Past Week",
+    "status": 200,
+    "count": 2
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "us7000u61t",
+      "properties": {
+        "mag": 5.4,
+        "place": "73 km ENE of Dingxi, China",
+        "time": 1797196400947,
+        "updated": 1797321587139,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000u61t",
+        "felt": 8,
+        "cdi": 4,
+        "alert": "yellow",
+        "status": "reviewed",
+        "tsunami": 0,
+        "sig": 653,
+        "title": "M 5.4 - 73 km ENE of Dingxi, China"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [105.3684, 35.8443, 10]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "aka2fake1",
+      "properties": {
+        "mag": 5.2,
+        "place": "8 km NNW of Minto, Alaska",
+        "time": 1796965244616,
+        "updated": 1797484250998,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/aka2fake1",
+        "status": "reviewed",
+        "tsunami": 1,
+        "sig": 611,
+        "title": "M 5.2 - 8 km NNW of Minto, Alaska"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-149.4, 65.15, 9]
+      }
+    }
+  ]
+}
