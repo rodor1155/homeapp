@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight, PlugZap } from "lucide-react";
 import SignOutButton from "@/components/SignOutButton";
 import { Card } from "@/components/ui";
 import {
@@ -101,6 +101,31 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
           defaultType={property.type ?? ""}
           defaultYearBuilt={property.year_built}
         />
+      </Card>
+
+      <Card padding="none">
+        <Link href="/emergency" className="flex items-center gap-3 px-4 py-3.5">
+          <span
+            aria-hidden
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-amber/15 text-amber"
+          >
+            <PlugZap size={17} strokeWidth={1.9} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-ink">
+              Emergency plan
+            </span>
+            <span className="block truncate text-xs text-ink-faint">
+              Water, food and a checklist for power cuts and outages
+            </span>
+          </span>
+          <ChevronRight
+            size={16}
+            strokeWidth={1.9}
+            aria-hidden
+            className="shrink-0 text-ink-faint"
+          />
+        </Link>
       </Card>
 
       <Card title="Plan">

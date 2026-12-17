@@ -9,6 +9,7 @@ import EveningCardStackHost from "./EveningCardStackHost";
 import type { WeekAheadModel } from "@/lib/week-ahead";
 import EveningMapBriefing from "./EveningMapBriefing";
 import EveningMapGreeting from "./EveningMapGreeting";
+import EmergencyPlanCard from "./EmergencyPlanCard";
 import WhosWhereChips from "./WhosWhereChips";
 import { WHOS_WHERE_ENABLED } from "@/lib/whos-where";
 
@@ -74,6 +75,10 @@ export default function EveningMapView({
         </header>
 
         <div className="px-4 pb-2">{invites}</div>
+
+        <div className="px-4 pb-2">
+          <EmergencyPlanCard />
+        </div>
 
         {loadFault ? (
           <p role="status" className="px-4 text-sm text-member-rose">
