@@ -155,6 +155,7 @@ export default function EmergencyPlanClient({
   const [notice, setNotice] = useState<string | null>(null);
   const [powerCutNow, setPowerCutNow] = useState(openPowerCutNow);
   const [view, setView] = useState<ViewId>("readiness");
+  const [includeNotes, setIncludeNotes] = useState(false);
   const noticeTimer = useRef<number | null>(null);
 
   // Load the device-local plan once, after hydration, to avoid an SSR mismatch.
@@ -243,8 +244,9 @@ export default function EmergencyPlanClient({
           month: "long",
           year: "numeric",
         }),
+        includeSensitiveNotes: includeNotes,
       }),
-    [plan, locale, householdName],
+    [plan, locale, householdName, includeNotes],
   );
 
   function handleSaveOffline() {
@@ -716,6 +718,19 @@ export default function EmergencyPlanClient({
                 </p>
               ) : null}
 
+              <label className="flex cursor-pointer items-start gap-2 text-sm text-ink-soft">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4"
+                  checked={includeNotes}
+                  onChange={(e) => setIncludeNotes(e.target.checked)}
+                />
+                <span>
+                  Include private medicine and contact notes in the saved and
+                  printed plan
+                </span>
+              </label>
+
               <button
                 type="button"
                 onClick={handleSaveOffline}
@@ -785,16 +800,20 @@ export default function EmergencyPlanClient({
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-ink">
-                  Live outage and weather alerts for your area are available in the{" "}
+                  Outage and weather alerts for your area are on the{" "}
                   <Link href="/emergency/alerts" className="text-action">
                     Live alerts
+                  </Link>{" "}
+                  page, and reported incidents are on the{" "}
+                  <Link href="/emergency/incidents" className="text-action">
+                    Incidents
                   </Link>{" "}
                   page.
                 </p>
                 <p className="mt-1 text-xs text-ink-faint">
-                  This page is built by a separate piece of work. Until it lands,
-                  your readiness plan and &ldquo;Power cut now&rdquo; steps keep
-                  working fully offline.
+                  Both need an internet connection to refresh — while you&rsquo;re
+                  offline they&rsquo;ll show what was last loaded. Your readiness
+                  plan and &ldquo;Power cut now&rdquo; steps keep working offline.
                 </p>
               </div>
             </div>

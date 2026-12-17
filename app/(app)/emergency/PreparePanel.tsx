@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { CalendarPlus, Download, Plus, Trash2 } from "lucide-react";
 import { Card, Field } from "@/components/ui";
 import {
   INVENTORY_CATEGORIES,
@@ -18,10 +18,28 @@ import {
   shoppingListText,
   starterInventory,
 } from "@/lib/emergency-inventory";
+import { buildMaintenanceIcs } from "@/lib/emergency-reminders";
 
 function downloadText(text: string, filename: string): boolean {
   try {
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function downloadIcs(text: string, filename: string): boolean {
+  try {
+    const blob = new Blob([text], { type: "text/calendar;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -51,6 +69,7 @@ export default function PreparePanel({
   update: (mutator: (prev: EmergencyPlan) => EmergencyPlan) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [remindersSaved, setRemindersSaved] = useState(false);
   const prep = plan.preparedness;
 
   function patchPreparedness(patch: Partial<EmergencyPlan["preparedness"]>) {
@@ -228,6 +247,17 @@ export default function PreparePanel({
 
   function handleDownloadList() {
     downloadText(listText, "hearth-shopping-list.txt");
+  }
+
+  function handleDownloadReminders() {
+    const ok = downloadIcs(
+      buildMaintenanceIcs(plan),
+      "hearth-emergency-reminders.ics",
+    );
+    if (ok) {
+      setRemindersSaved(true);
+      window.setTimeout(() => setRemindersSaved(false), 3000);
+    }
   }
 
   return (
@@ -661,6 +691,24 @@ export default function PreparePanel({
               onChange={(e) => patchPreparedness({ waterPlan: e.target.value })}
             />
           </Field>
+
+          <div className="border-t border-rule pt-4">
+            <button
+              type="button"
+              onClick={handleDownloadReminders}
+              className="btn-quiet w-full"
+            >
+              <CalendarPlus size={16} aria-hidden />
+              {remindersSaved
+                ? "Reminders saved"
+                : "Add reminders to your calendar (.ics)"}
+            </button>
+            <p className="mt-2 text-xs text-ink-faint">
+              A calendar file with your plan and kit review dates plus supply
+              expiry dates. Titles are generic — no names or notes — so
+              it&rsquo;s safe to import into any calendar app.
+            </p>
+          </div>
         </div>
       </Card>
     </div>

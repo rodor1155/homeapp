@@ -283,8 +283,10 @@ describe("buildFamilyPlanHtml", () => {
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<link");
     expect(html).not.toContain("src=");
-    expect(html).not.toContain("http://");
-    expect(html).not.toContain("https://");
+    // No clickable external links — the document must work fully offline.
+    expect(html).not.toContain("href=");
+    // Source URLs are still printed as plain text for reference.
+    expect(html).toContain("https://water.org.uk/customers/find-your-supplier");
   });
 
   it("includes the write-in spaces and the on-hand figures", () => {
@@ -314,5 +316,56 @@ describe("buildFamilyPlanHtml", () => {
     const us = buildFamilyPlanHtml(plan, { ...options, locale: "US" });
     expect(us).not.toContain("999");
     expect(us).toContain("local emergency number");
+  });
+});
+
+describe("buildFamilyPlanHtml sensitive notes", () => {
+  const planWithNotes = {
+    ...emptyPlan(new Date("2026-12-17T09:00:00Z")),
+    preparedness: {
+      ...emptyPlan().preparedness,
+      medicines: [
+        {
+          id: "med-1",
+          name: "Salbutamol",
+          kind: "prescription" as const,
+          amount: 2,
+          unit: "inhalers",
+          note: "Keep in Mum's bag",
+        },
+      ],
+      contacts: [
+        {
+          id: "contact-1",
+          name: "Jasmine",
+          role: "Neighbour",
+          phone: "07700 900123",
+          note: "Has a spare key and knows about the dog",
+        },
+      ],
+    },
+  };
+  const options = {
+    locale: "UK" as const,
+    householdName: "The Test Household",
+    generatedAt: "17 December 2026",
+  };
+
+  it("excludes medicine and contact notes by default", () => {
+    const html = buildFamilyPlanHtml(planWithNotes, options);
+    expect(html).toContain("Salbutamol");
+    expect(html).toContain("Jasmine");
+    expect(html).toContain("07700 900123");
+    expect(html).not.toContain("Keep in Mum's bag");
+    expect(html).not.toContain("Has a spare key");
+  });
+
+  it("includes notes only with explicit consent", () => {
+    const html = buildFamilyPlanHtml(planWithNotes, {
+      ...options,
+      includeSensitiveNotes: true,
+    });
+    expect(html).toContain("Keep in Mum's bag");
+    expect(html).toContain("Has a spare key and knows about the dog");
   });
 });

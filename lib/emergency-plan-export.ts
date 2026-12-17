@@ -40,7 +40,11 @@ import {
   foodBuyingList,
 } from "@/lib/emergency-food";
 import { fuelBreakdown, fuelTotalWhPerDay } from "@/lib/emergency-fuel";
-import { WATER_PROVIDERS_BY_NATION } from "@/lib/emergency-contacts";
+import {
+  OFWAT_CONTACT_URL,
+  WATER_PROVIDERS_BY_NATION,
+  WATER_SUPPLIER_FINDER_URL,
+} from "@/lib/emergency-contacts";
 
 export type LocaleLabel = "UK" | "US";
 
@@ -112,7 +116,10 @@ function escapeHtml(value: string): string {
 /** Escaped, print-safe HTML for the richer v2 sections (outage, prepare, food,
  *  fuel, water providers). Kept dependency-free so the saved file still works
  *  fully offline. */
-function buildHubSections(plan: EmergencyPlan): string {
+function buildHubSections(
+  plan: EmergencyPlan,
+  includeSensitiveNotes: boolean,
+): string {
   const sections: string[] = [];
 
   // --- Outage simulator summary -------------------------------------------
@@ -216,7 +223,7 @@ function buildHubSections(plan: EmergencyPlan): string {
     .map((med) => {
       const amount = med.amount == null ? "not checked" : `${med.amount} ${med.unit}`;
       const kind = med.kind === "prescription" ? "prescription" : "over the counter";
-      const note = med.note ? ` — ${med.note}` : "";
+      const note = includeSensitiveNotes && med.note ? ` — ${med.note}` : "";
       return `<li>${escapeHtml(med.name)} (${escapeHtml(kind)}) — ${escapeHtml(amount)}${escapeHtml(
         note,
       )}</li>`;
@@ -240,7 +247,12 @@ function buildHubSections(plan: EmergencyPlan): string {
     .join("");
   const contactRows = prep.contacts
     .map((contact) => {
-      const parts = [contact.name, contact.role, contact.phone, contact.note]
+      const parts = [
+        contact.name,
+        contact.role,
+        contact.phone,
+        ...(includeSensitiveNotes ? [contact.note] : []),
+      ]
         .filter(Boolean)
         .join(" — ");
       return `<li>${escapeHtml(parts)}</li>`;
@@ -311,14 +323,24 @@ function buildHubSections(plan: EmergencyPlan): string {
   // --- Water providers ---------------------------------------------------
   const waterRows = WATER_PROVIDERS_BY_NATION.map((nation) => {
     const providers = nation.providers
-      .map((p) => `<li>${escapeHtml(p.name)} — ${escapeHtml(p.phone)} (${escapeHtml(p.website)})</li>`)
+      .map((p) => {
+        const phone = p.phone
+          ? ` — ${escapeHtml(p.phone)}${
+              p.phoneLabel ? ` (${escapeHtml(p.phoneLabel)})` : ""
+            }`
+          : "";
+        return `<li>${escapeHtml(p.name)}${phone} — ${escapeHtml(p.website)}</li>`;
+      })
       .join("");
     return `<h3>${escapeHtml(nation.label)}</h3><ul>${providers}</ul>`;
   }).join("");
   sections.push(
     `<h2>Water providers</h2>
+      <p class="meta">Your supply and sewerage companies can be different — confirm yours with the official finder before calling.</p>
       ${waterRows}
-      <p class="note">Published helplines — confirm with the provider before relying on them.</p>`,
+      <p class="note">Find your supplier: ${escapeHtml(
+        WATER_SUPPLIER_FINDER_URL,
+      )} · Ofwat water company contacts: ${escapeHtml(OFWAT_CONTACT_URL)}</p>`,
   );
 
   return sections.join("\n");
@@ -337,6 +359,11 @@ export type FamilyPlanHtmlOptions = {
   householdName: string;
   generatedAt: string;
   appName?: string;
+  /**
+   * Include private medicine and contact notes in the exported/printed plan.
+   * Defaults to false so those notes are left out unless the user opts in.
+   */
+  includeSensitiveNotes?: boolean;
 };
 
 /**
@@ -388,7 +415,7 @@ export function buildFamilyPlanHtml(
     )
     .join("\n");
 
-  const hubSections = buildHubSections(plan);
+  const hubSections = buildHubSections(plan, options.includeSensitiveNotes === true);
 
   return `<!doctype html>
 <html lang="en">
