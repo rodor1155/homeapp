@@ -27,16 +27,25 @@ describe("validateImport", () => {
           { id: "i1", name: "Water", category: "water", quantity: 9, perPerson: 3, unit: "litres", reviewDate: "", optional: "" },
         ],
       },
+      warmRoom: {
+        ...emptyPlan().warmRoom,
+        room: "Living room",
+        reviewDate: "2026-12-10",
+        checklist: { ...emptyPlan().warmRoom.checklist, layers: true },
+      },
     };
     const result = validateImport(buildBackup(plan));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.plan.householdSize).toBe(5);
       expect(result.plan.preparedness.inventory).toHaveLength(1);
+      expect(result.plan.warmRoom.room).toBe("Living room");
+      expect(result.plan.warmRoom.reviewDate).toBe("2026-12-10");
+      expect(result.plan.warmRoom.checklist.layers).toBe(true);
     }
   });
 
-  it("accepts a bare v1 plan object (migrates to v2)", () => {
+  it("accepts a bare v1 plan object (migrates to current)", () => {
     const v1 = {
       householdSize: 3,
       durationDays: 7,

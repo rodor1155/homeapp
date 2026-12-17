@@ -50,6 +50,8 @@ import PreparePanel from "./PreparePanel";
 import FoodPlanner from "./FoodPlanner";
 import FuelCalculator from "./FuelCalculator";
 import WaterProviders from "./WaterProviders";
+import WarmRoomPlanner from "./WarmRoomPlanner";
+import EmergencyEnergyContacts from "./EmergencyEnergyContacts";
 import BackupPanel from "./BackupPanel";
 
 type Props = {
@@ -782,6 +784,7 @@ export default function EmergencyPlanClient({
       {view === "prepare" ? (
         <div className="flex flex-col gap-4">
           <PreparePanel plan={plan} update={update} />
+          <WarmRoomPlanner plan={plan} update={update} />
           <FoodPlanner plan={plan} update={update} />
           <FuelCalculator plan={plan} update={update} />
           <WaterProviders />
@@ -823,6 +826,7 @@ export default function EmergencyPlanClient({
 
       {view === "now" ? (
         <div className="flex flex-col gap-4">
+          <EmergencyEnergyContacts locale={locale} />
           <OutageSimulator plan={plan} locale={locale} update={update} />
         </div>
       ) : null}

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { PlugZap, X } from "lucide-react";
 import { powerCutStages, type LocaleLabel } from "@/lib/emergency-plan-export";
+import { ENERGY_EMERGENCY_CONTACTS, telDigits } from "@/lib/emergency-heat";
 
 /**
  * The "Power cut now" view — a deliberate, high-contrast, low-distraction
@@ -94,6 +95,32 @@ export default function PowerCutNow({
             </section>
           ))}
         </div>
+
+        {locale === "UK" ? (
+          <section className="mt-4 rounded-[14px] border border-pcnow-border bg-pcnow-bg-raised p-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-pcnow-accent">
+              Emergency numbers
+            </p>
+            <ul className="mt-3 flex flex-col gap-3">
+              {ENERGY_EMERGENCY_CONTACTS.map((contact) => (
+                <li
+                  key={contact.id}
+                  className="flex items-center justify-between gap-3"
+                >
+                  <span className="min-w-0 flex-1 text-sm text-pcnow-text-muted">
+                    {contact.label}
+                  </span>
+                  <a
+                    href={`tel:${telDigits(contact.phone)}`}
+                    className="tnum shrink-0 text-lg font-semibold text-pcnow-text underline decoration-pcnow-accent underline-offset-4"
+                  >
+                    {contact.phone}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <button
           type="button"

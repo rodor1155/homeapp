@@ -13,6 +13,7 @@
 
 import {
   CHECKLIST_ITEMS,
+  WARM_ROOM_CHECKLIST_ITEMS,
   drinkingWaterShortfallLitres,
   drinkingWaterTargetLitres,
   foodShortfallPortions,
@@ -45,6 +46,11 @@ import {
   WATER_PROVIDERS_BY_NATION,
   WATER_SUPPLIER_FINDER_URL,
 } from "@/lib/emergency-contacts";
+import {
+  ENERGY_EMERGENCY_CONTACTS,
+  POWER_CUT_GUIDANCE_URL,
+  telDigits,
+} from "@/lib/emergency-heat";
 
 export type LocaleLabel = "UK" | "US";
 
@@ -320,6 +326,26 @@ function buildHubSections(
     );
   }
 
+  // --- Review notes (hygiene / heat / water) ----------------------------
+  const reviewNotes = [
+    { label: "Hygiene plan", value: prep.hygienePlan },
+    { label: "Staying warm", value: prep.heatPlan },
+    { label: "Water plan", value: prep.waterPlan },
+  ].filter((note) => note.value !== "");
+  if (reviewNotes.length > 0) {
+    sections.push(
+      `<h2>Review notes</h2>
+        ${reviewNotes
+          .map(
+            (note) =>
+              `<p><strong>${escapeHtml(note.label)}:</strong> ${escapeHtml(
+                note.value,
+              )}</p>`,
+          )
+          .join("")}`,
+    );
+  }
+
   // --- Water providers ---------------------------------------------------
   const waterRows = WATER_PROVIDERS_BY_NATION.map((nation) => {
     const providers = nation.providers
@@ -341,6 +367,26 @@ function buildHubSections(
       <p class="note">Find your supplier: ${escapeHtml(
         WATER_SUPPLIER_FINDER_URL,
       )} · Ofwat water company contacts: ${escapeHtml(OFWAT_CONTACT_URL)}</p>`,
+  );
+
+  // --- Warm room ---------------------------------------------------------
+  const warmRoom = plan.warmRoom;
+  const warmRoomRows = WARM_ROOM_CHECKLIST_ITEMS.map((item) => {
+    const ticked = warmRoom.checklist[item.id] === true;
+    return `<li class="${ticked ? "done" : ""}"><span class="box">${
+      ticked ? "&#10003;" : ""
+    }</span> ${escapeHtml(item.label)}</li>`;
+  }).join("");
+  const warmRoomHeading = warmRoom.room
+    ? `<p class="meta">Chosen room: <strong>${escapeHtml(warmRoom.room)}</strong>${
+        warmRoom.reviewDate ? ` · reviewed ${escapeHtml(warmRoom.reviewDate)}` : ""
+      }</p>`
+    : `<p class="meta">No room chosen yet.</p>`;
+  sections.push(
+    `<h2>Warm room</h2>
+      ${warmRoomHeading}
+      <ul class="checklist">${warmRoomRows}</ul>
+      <p class="shortfall"><strong>Safety:</strong> never run an outdoor stove, barbecue, heater or generator indoors — they give off deadly carbon monoxide. Use them outside only.</p>`,
   );
 
   return sections.join("\n");
@@ -417,6 +463,25 @@ export function buildFamilyPlanHtml(
 
   const hubSections = buildHubSections(plan, options.includeSensitiveNotes === true);
 
+  // Verified GB vs NI energy emergency numbers, shown to dial (tel: links work
+  // offline). Source URLs are printed as plain text for reference. GB-only:
+  // the 105 national power-cut number and the GB/NI gas numbers do not apply
+  // outside the UK.
+  const energyRows = ENERGY_EMERGENCY_CONTACTS.map((contact) => {
+    return `<li><strong>${escapeHtml(contact.label)}</strong> — <a class="tel" href="tel:${escapeHtml(
+      telDigits(contact.phone),
+    )}">${escapeHtml(contact.phone)}</a><br><span class="meta">${escapeHtml(
+      contact.source,
+    )}</span></li>`;
+  }).join("");
+  const energySection =
+    options.locale === "UK"
+      ? `<h2>Emergency numbers</h2>
+      <p class="meta">Verified 17 December 2026. Report a power cut or gas emergency — shown to dial, never called by the app.</p>
+      <ul>${energyRows}</ul>
+      <p class="note">Power-cut guidance: ${escapeHtml(POWER_CUT_GUIDANCE_URL)}</p>`
+      : "";
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -451,6 +516,8 @@ export function buildFamilyPlanHtml(
   .writein-label { font-size: .75rem; color: #5b6478; }
   .writein-rule { border-bottom: 1px solid #1f2a44; min-height: 1.4rem; padding: 0 .2rem; }
   .stage { margin: .7rem 0; padding: .6rem .8rem; border-left: 3px solid #1f2a44; }
+  a { color: #1f2a44; text-decoration: underline; }
+  a.tel { font-size: 1.1rem; font-weight: 700; text-decoration: none; border-bottom: 1px solid #1f2a44; }
   .note { font-size: .75rem; color: #5b6478; margin-top: 1.2rem; }
   footer { margin-top: 1.5rem; padding-top: .6rem; border-top: 1px solid #d8dce4; font-size: .7rem; color: #5b6478; }
   @media print {
@@ -506,6 +573,8 @@ export function buildFamilyPlanHtml(
   ${stages}
 
   ${hubSections}
+
+  ${energySection}
 
   <p class="note">Water figures follow the government "Be Ready" guidance (3 litres of
   drinking water per person per day, plus extra for cooking and washing). Food is a rough

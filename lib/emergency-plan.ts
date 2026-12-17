@@ -31,13 +31,13 @@ export type PlanDuration = (typeof DURATION_OPTIONS)[number];
 export const DEFAULT_DURATION: PlanDuration = 3;
 
 /**
- * The storage-key version. Kept at 1 deliberately: v2 of the *schema* is
- * additive (new optional sections defaulted in), so existing v1 records keep
- * the same key and are migrated in place by sanitisePlan — no data loss. The
+ * The storage-key version. Kept at 1 deliberately: later schema versions are
+ * additive (new optional sections defaulted in), so existing records keep the
+ * same key and are migrated in place by sanitisePlan — no data loss. The
  * schema shape itself is stamped into each record as `schemaVersion`.
  */
 export const PLAN_VERSION = 1;
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /* Outage simulator defaults (hours) — 6 hours to 7 days (168 hours). */
 export const MIN_OUTAGE_HOURS = 6;
@@ -100,6 +100,71 @@ export const CHECKLIST_ITEMS: readonly ChecklistItem[] = [
     hint: "Including anyone you would check on.",
   },
 ] as const;
+
+/* ------------------------------------------------------------------ */
+/* Warm-room planner                                                   */
+/* ------------------------------------------------------------------ */
+
+export type WarmRoomChecklistId =
+  | "oneRoom"
+  | "layers"
+  | "blankets"
+  | "curtains"
+  | "unusedRooms"
+  | "safeHeat";
+
+export type WarmRoomChecklistItem = {
+  id: WarmRoomChecklistId;
+  label: string;
+  hint: string;
+};
+
+/**
+ * The conservative warm-room steps. Deliberately limited to a single room:
+ * layered clothing, blankets, closing curtains and unused rooms, and never
+ * running an outdoor stove, barbecue, heater or generator indoors (carbon
+ * monoxide). Aligned with London Fire Brigade "Be Ready" guidance.
+ */
+export const WARM_ROOM_CHECKLIST_ITEMS: readonly WarmRoomChecklistItem[] = [
+  {
+    id: "oneRoom",
+    label: "Pick one room to stay warm in",
+    hint: "Heat one room, not the whole home — and stay in it.",
+  },
+  {
+    id: "layers",
+    label: "Have layers of clothing ready",
+    hint: "Several thin layers keep you warmer than one thick layer.",
+  },
+  {
+    id: "blankets",
+    label: "Blankets within reach",
+    hint: "Wrap up, including your head and feet.",
+  },
+  {
+    id: "curtains",
+    label: "Close the curtains",
+    hint: "Keeps the warmth in as it gets dark.",
+  },
+  {
+    id: "unusedRooms",
+    label: "Close doors to rooms you're not using",
+    hint: "Keep the heat in the one room you're in.",
+  },
+  {
+    id: "safeHeat",
+    label: "No outdoor stoves, BBQs or generators indoors",
+    hint: "They give off deadly carbon monoxide — use them outside only.",
+  },
+] as const;
+
+export type WarmRoomPlanner = {
+  /** The single room chosen to stay warm in. One room only — never several. */
+  room: string;
+  /** ISO date (yyyy-mm-dd) the warm-room plan was last reviewed, or "" when unset. */
+  reviewDate: string;
+  checklist: Record<WarmRoomChecklistId, boolean>;
+};
 
 export type FamilyPlan = {
   meetingPlace: string;
@@ -297,6 +362,7 @@ export type EmergencyPlan = {
   outage: OutageState;
   foodPlanner: FoodPlannerState;
   fuel: FuelState;
+  warmRoom: WarmRoomPlanner;
   /** ISO timestamp of the last change. */
   updatedAt: string;
   /** ISO timestamp of the last "save offline / print" action, or null. */
@@ -366,6 +432,20 @@ export function emptyFuel(): FuelState {
   return { appliances: [], storedEnergyWh: null };
 }
 
+function emptyWarmRoomChecklist(): Record<WarmRoomChecklistId, boolean> {
+  const checklist = {} as Record<WarmRoomChecklistId, boolean>;
+  for (const item of WARM_ROOM_CHECKLIST_ITEMS) checklist[item.id] = false;
+  return checklist;
+}
+
+export function emptyWarmRoomPlanner(): WarmRoomPlanner {
+  return {
+    room: "",
+    reviewDate: "",
+    checklist: emptyWarmRoomChecklist(),
+  };
+}
+
 export function emptyPlan(now: Date = new Date()): EmergencyPlan {
   return {
     version: PLAN_VERSION,
@@ -382,6 +462,7 @@ export function emptyPlan(now: Date = new Date()): EmergencyPlan {
     outage: emptyOutage(),
     foodPlanner: emptyFoodPlanner(),
     fuel: emptyFuel(),
+    warmRoom: emptyWarmRoomPlanner(),
     updatedAt: now.toISOString(),
     savedAt: null,
   };
@@ -592,12 +673,28 @@ function cleanFuel(raw: Record<string, unknown>): FuelState {
   };
 }
 
+function cleanWarmRoomPlanner(raw: Record<string, unknown>): WarmRoomPlanner {
+  const checklist = emptyWarmRoomChecklist();
+  const rawChecklist = raw.checklist;
+  if (rawChecklist != null && typeof rawChecklist === "object") {
+    for (const item of WARM_ROOM_CHECKLIST_ITEMS) {
+      const value = (rawChecklist as Record<string, unknown>)[item.id];
+      checklist[item.id] = value === true;
+    }
+  }
+  return {
+    room: cleanText(raw.room, 120),
+    reviewDate: cleanIsoDate(raw.reviewDate),
+    checklist,
+  };
+}
+
 /**
- * Turns anything (localStorage, a v1 shape, a hand-edited object) back into a
- * valid v2 EmergencyPlan. This is also the v1 → v2 migration: every field the
- * old plan didn't have is defaulted in here, so an existing v1 record keeps all
- * its values and gains empty v2 sections. Never throws: an unreadable value
- * yields a fresh plan.
+ * Turns anything (localStorage, a v1 or v2 shape, a hand-edited object) back
+ * into a valid current EmergencyPlan. This is also the in-place migration:
+ * every field an older plan didn't have is defaulted in here, so an existing
+ * record keeps all its values and gains empty new sections. Never throws: an
+ * unreadable value yields a fresh plan.
  */
 export function sanitisePlan(raw: unknown, now: Date = new Date()): EmergencyPlan {
   const base = emptyPlan(now);
@@ -648,6 +745,10 @@ export function sanitisePlan(raw: unknown, now: Date = new Date()): EmergencyPla
     record.fuel != null && typeof record.fuel === "object"
       ? (record.fuel as Record<string, unknown>)
       : {};
+  const rawWarmRoom =
+    record.warmRoom != null && typeof record.warmRoom === "object"
+      ? (record.warmRoom as Record<string, unknown>)
+      : {};
 
   return {
     version: PLAN_VERSION,
@@ -669,6 +770,7 @@ export function sanitisePlan(raw: unknown, now: Date = new Date()): EmergencyPla
     outage: cleanOutage(rawOutage),
     foodPlanner: cleanFoodPlanner(rawFoodPlanner),
     fuel: cleanFuel(rawFuel),
+    warmRoom: cleanWarmRoomPlanner(rawWarmRoom),
     updatedAt: cleanOptionalTs(record.updatedAt) ?? now.toISOString(),
     savedAt: cleanOptionalTs(record.savedAt),
   };
@@ -768,7 +870,7 @@ export function planContentFingerprint(plan: EmergencyPlan): string {
   const checklistIds = (Object.keys(plan.checklist) as ChecklistId[])
     .filter((id) => plan.checklist[id])
     .sort();
-  const { preparedness, outage, foodPlanner, fuel } = plan;
+  const { preparedness, outage, foodPlanner, fuel, warmRoom } = plan;
   return JSON.stringify({
     householdSize: plan.householdSize,
     durationDays: plan.durationDays,
@@ -782,5 +884,6 @@ export function planContentFingerprint(plan: EmergencyPlan): string {
     outage,
     foodPlanner,
     fuel,
+    warmRoom,
   });
 }
