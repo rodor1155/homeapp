@@ -8,12 +8,14 @@ import {
   Bookmark,
   Download,
   ExternalLink,
+  History,
   Info,
   NotebookPen,
   Plus,
   RefreshCw,
   Search,
   Star,
+  Trash2,
   X,
 } from "lucide-react";
 import { Card, Field } from "@/components/ui";
@@ -22,8 +24,11 @@ import {
   buildIncidentsExportJson,
 } from "@/lib/emergency-incidents/export";
 import {
+  clearHistory,
   emptyState,
   loadState,
+  MAX_HISTORY_ENTRIES,
+  mergeHistory,
   sanitiseState,
   saveState,
 } from "@/lib/emergency-incidents/store";
@@ -51,6 +56,7 @@ const CATEGORY_BADGE: Record<IncidentCategoryId, string> = {
   wildfire: "bg-peach-tint text-peach",
   "severe-storm": "bg-lilac-tint text-lilac",
   flood: "bg-sky-tint text-sky",
+  "power-outage": "bg-navy-tint text-ink",
   "other-hazard": "bg-navy-tint text-ink",
 };
 
@@ -132,18 +138,28 @@ export default function EmergencyIncidentsClient({
 
   const [userState, setUserState] = useState<IncidentUserState>(() => emptyState());
   const [storageOk, setStorageOk] = useState(true);
+  const [stateReady, setStateReady] = useState(false);
+  const userStateRef = useRef<IncidentUserState>(emptyState());
 
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState<RegionId | "all">("all");
   const [showFollowingOnly, setShowFollowingOnly] = useState(false);
   const [showWatchlistOnly, setShowWatchlistOnly] = useState(false);
+  const [showHistoryOnly, setShowHistoryOnly] = useState(false);
   const [showMuted, setShowMuted] = useState(false);
   const [watchlistInput, setWatchlistInput] = useState("");
   const [noteOpenId, setNoteOpenId] = useState<string | null>(null);
   const [includeNotes, setIncludeNotes] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const noticeTimer = useRef<number | null>(null);
+
+  // Keep a ref in sync so the feed-merge effect below always sees the latest
+  // user state, even when it runs in the same commit as a state change.
+  useEffect(() => {
+    userStateRef.current = userState;
+  }, [userState]);
 
   // Load the device-local view once, after hydration, to avoid an SSR mismatch.
   useEffect(() => {
@@ -153,6 +169,7 @@ export default function EmergencyIncidentsClient({
       const { state, storageOk: ok } = loadState(householdId, userId);
       setUserState(state);
       setStorageOk(ok);
+      setStateReady(true);
     });
     return () => {
       cancelled = true;
@@ -195,6 +212,24 @@ export default function EmergencyIncidentsClient({
       cancelled = true;
     };
   }, [reloadKey]);
+
+  // Snapshot what we've seen into device-local history once the feed arrives,
+  // so follows, bookmarks and notes keep their context after an incident drops
+  // off the live feed. Runs only after the saved view has loaded (stateReady).
+  useEffect(() => {
+    if (!stateReady || !feed || !feed.ok) return;
+    const next = {
+      ...userStateRef.current,
+      history: mergeHistory(
+        userStateRef.current.history,
+        feed.incidents,
+        feed.generatedAt,
+      ),
+    };
+    userStateRef.current = next;
+    setUserState(next);
+    setStorageOk(saveState(householdId, userId, next));
+  }, [stateReady, feed, householdId, userId]);
 
   function flash(message: string) {
     setNotice(message);
@@ -254,28 +289,91 @@ export default function EmergencyIncidentsClient({
     commit({ ...userState, read: next });
   }
 
+  function handleClearHistory() {
+    if (!confirmClearHistory) {
+      setConfirmClearHistory(true);
+      return;
+    }
+    setConfirmClearHistory(false);
+    commit(clearHistory(userState));
+    flash("History cleared on this device.");
+  }
+
+  const liveIds = useMemo(
+    () => new Set((feed?.incidents ?? []).map((incident) => incident.id)),
+    [feed],
+  );
+
+  const historyOnly = useMemo(() => {
+    const out: Array<{ incident: Incident; lastSeenAt: string }> = [];
+    for (const [id, entry] of Object.entries(userState.history)) {
+      if (!liveIds.has(id)) {
+        out.push({ incident: entry.incident, lastSeenAt: entry.lastSeenAt });
+      }
+    }
+    return out.sort(
+      (a, b) =>
+        Date.parse(b.incident.occurredAt) - Date.parse(a.incident.occurredAt),
+    );
+  }, [userState.history, liveIds]);
+
   const filtered = useMemo(() => {
-    let list = feed?.incidents ?? [];
-    if (region !== "all") list = list.filter((incident) => incident.region === region);
+    type Row = {
+      incident: Incident;
+      fromHistory: boolean;
+      lastSeenAt: string | null;
+    };
+    const live: Row[] = (feed?.incidents ?? []).map((incident) => ({
+      incident,
+      fromHistory: false,
+      lastSeenAt: null,
+    }));
+    const history: Row[] = historyOnly.map(({ incident, lastSeenAt }) => ({
+      incident,
+      fromHistory: true,
+      lastSeenAt,
+    }));
+    let list: Row[] = [...live, ...history];
+    if (region !== "all") {
+      list = list.filter((row) => row.incident.region === region);
+    }
     if (showFollowingOnly) {
-      list = list.filter((incident) => userState.following.includes(incident.id));
+      list = list.filter((row) => userState.following.includes(row.incident.id));
     }
     if (showWatchlistOnly) {
-      list = list.filter((incident) => matchesWatchlist(incident, userState.watchlist));
+      list = list.filter((row) =>
+        matchesWatchlist(row.incident, userState.watchlist),
+      );
     }
-    if (!showMuted) list = list.filter((incident) => !userState.muted.includes(incident.id));
+    if (showHistoryOnly) {
+      list = list.filter((row) => row.fromHistory);
+    }
+    if (!showMuted) {
+      list = list.filter((row) => !userState.muted.includes(row.incident.id));
+    }
     const q = query.trim().toLowerCase();
     if (q) {
-      list = list.filter((incident) =>
-        `${incident.title} ${incident.place} ${incident.summary}`
+      list = list.filter((row) =>
+        `${row.incident.title} ${row.incident.place} ${row.incident.summary}`
           .toLowerCase()
           .includes(q),
       );
     }
     return [...list].sort(
-      (a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt),
+      (a, b) =>
+        Date.parse(b.incident.occurredAt) - Date.parse(a.incident.occurredAt),
     );
-  }, [feed, region, showFollowingOnly, showWatchlistOnly, showMuted, query, userState]);
+  }, [
+    feed,
+    historyOnly,
+    region,
+    showFollowingOnly,
+    showWatchlistOnly,
+    showHistoryOnly,
+    showMuted,
+    query,
+    userState,
+  ]);
 
   const stale = isFeedStale(feed);
 
@@ -336,13 +434,58 @@ export default function EmergencyIncidentsClient({
           <div className="min-w-0 flex-1 text-sm">
             <p className="font-medium text-ink">For awareness, not alarms</p>
             <p className="mt-0.5 text-ink-soft">
-              This is a summary of public agency data (USGS and NASA EONET). It
-              is not a warning and never tells you to act. For real-time local
-              warnings, see{" "}
+              This is a summary of public agency data (USGS, NASA EONET and UK
+              Power Networks). It is not a warning and never tells you to act.
+              For real-time local warnings, see{" "}
               <Link href="/emergency/alerts" className="text-action">
                 live alerts
               </Link>
               , and always follow official local guidance.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Power outages — UK Power Networks (regional coverage only) */}
+      <section className="card overflow-hidden p-4 sm:p-5">
+        <div className="flex items-start gap-3">
+          <span
+            aria-hidden
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-pill bg-navy text-paper-raised"
+          >
+            <Info size={20} strokeWidth={2} />
+          </span>
+          <div className="min-w-0 flex-1 text-sm">
+            <p className="font-medium text-ink">
+              Power outages — UK Power Networks
+            </p>
+            <p className="mt-0.5 text-ink-soft">
+              Live unplanned outages currently being worked on, across
+              UKPN&rsquo;s licence areas (London, the East of England and the
+              South East of England). This is regional data, not a statement
+              about your home.
+            </p>
+            <p className="mt-1.5 text-xs text-ink-faint">
+              Filtered to unplanned faults in progress with customers off
+              supply. Data: UK Power Networks, under{" "}
+              <a
+                href={UKPN_LICENCE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-action"
+              >
+                CC&nbsp;BY&nbsp;4.0
+              </a>
+              .{" "}
+              <a
+                href={UKPN_SOURCE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-action"
+              >
+                <ExternalLink size={12} strokeWidth={2} aria-hidden />
+                Source
+              </a>
             </p>
           </div>
         </div>
@@ -537,6 +680,15 @@ export default function EmergencyIncidentsClient({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={showHistoryOnly}
+                  onClick={() => setShowHistoryOnly((value) => !value)}
+                  className={showHistoryOnly ? "btn" : "btn-quiet"}
+                >
+                  <History size={15} strokeWidth={2} aria-hidden />
+                  History
+                </button>
+                <button
+                  type="button"
                   aria-pressed={showMuted}
                   onClick={() => setShowMuted((value) => !value)}
                   className={showMuted ? "btn" : "btn-quiet"}
@@ -595,7 +747,7 @@ export default function EmergencyIncidentsClient({
 
               <div className="flex items-center justify-between border-t border-rule pt-3">
                 <p className="text-xs text-ink-faint">
-                  {filtered.length} of {feed.incidents.length} shown
+                  {filtered.length} of {feed.incidents.length + historyOnly.length} shown
                 </p>
                 <button
                   type="button"
@@ -622,15 +774,17 @@ export default function EmergencyIncidentsClient({
               </Card>
             ) : (
               <ul className="flex flex-col gap-2">
-                {filtered.map((incident) => (
+                {filtered.map((row) => (
                   <IncidentRow
-                    key={incident.id}
-                    incident={incident}
+                    key={row.incident.id}
+                    incident={row.incident}
+                    fromHistory={row.fromHistory}
+                    lastSeenAt={row.lastSeenAt}
                     userState={userState}
-                    noteOpen={noteOpenId === incident.id}
+                    noteOpen={noteOpenId === row.incident.id}
                     onToggleNote={() =>
                       setNoteOpenId((id) =>
-                        id === incident.id ? null : incident.id,
+                        id === row.incident.id ? null : row.incident.id,
                       )
                     }
                     onToggle={toggleIn}
@@ -682,6 +836,29 @@ export default function EmergencyIncidentsClient({
               ) : null}
             </div>
           </Card>
+
+          {/* History on this device */}
+          <Card title="History on this device">
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-ink-soft">
+                Hearth keeps a small, private snapshot of incidents
+                you&rsquo;ve seen (up to {MAX_HISTORY_ENTRIES}, most recent
+                first) so your follows, bookmarks and notes keep their context
+                after an incident drops off the live feed. It never leaves this
+                device.
+              </p>
+              <button
+                type="button"
+                onClick={handleClearHistory}
+                className={`inline-flex w-fit items-center gap-1.5 text-sm ${
+                  confirmClearHistory ? "text-oxblood" : "text-action"
+                }`}
+              >
+                <Trash2 size={15} strokeWidth={2} aria-hidden />
+                {confirmClearHistory ? "Tap again to confirm" : "Clear history"}
+              </button>
+            </div>
+          </Card>
         </>
       ) : (
         <Card tone="accent">
@@ -719,7 +896,8 @@ export default function EmergencyIncidentsClient({
           Your view is stored on this device only
         </span>
         <span className="mx-1">·</span>
-        Data: earthquake.usgs.gov and eonet.gsfc.nasa.gov
+        Data: earthquake.usgs.gov, eonet.gsfc.nasa.gov and UK Power Networks
+        (CC&nbsp;BY&nbsp;4.0)
       </p>
 
       {!storageOk ? (
@@ -732,6 +910,10 @@ export default function EmergencyIncidentsClient({
   );
 }
 
+const UKPN_SOURCE_URL =
+  "https://ukpowernetworks.opendatasoft.com/explore/assets/ukpn-national-energy-outage/";
+const UKPN_LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/";
+
 const REFERENCE_LINKS = [
   { label: "Report a power cut or get updates (UK)", url: "https://www.powercut105.com" },
   { label: "UK rail service disruptions", url: "https://www.nationalrail.co.uk/service-disruptions/" },
@@ -742,6 +924,8 @@ const REFERENCE_LINKS = [
 
 function IncidentRow({
   incident,
+  fromHistory,
+  lastSeenAt,
   userState,
   noteOpen,
   onToggleNote,
@@ -749,6 +933,8 @@ function IncidentRow({
   onNote,
 }: {
   incident: Incident;
+  fromHistory: boolean;
+  lastSeenAt: string | null;
   userState: IncidentUserState;
   noteOpen: boolean;
   onToggleNote: () => void;
@@ -764,7 +950,7 @@ function IncidentRow({
   return (
     <li
       className={`card overflow-hidden p-4 ${
-        muted ? "opacity-50" : ""
+        muted ? "opacity-50" : fromHistory ? "bg-paper-raised opacity-80" : ""
       }`}
     >
       <div className="flex items-start gap-3">
@@ -798,6 +984,11 @@ function IncidentRow({
                 Following
               </span>
             ) : null}
+            {fromHistory ? (
+              <span className="rounded-pill border border-rule bg-paper-raised px-2 py-0.5 text-xs text-ink-faint">
+                Previously seen
+              </span>
+            ) : null}
           </div>
           <h3 className="mt-1.5 text-sm font-semibold text-ink">
             {incident.title}
@@ -808,6 +999,12 @@ function IncidentRow({
               ? incident.magnitudeKind === "wind"
                 ? ` · ${Math.round(incident.magnitude)} kt winds`
                 : ` · magnitude ${incident.magnitude.toFixed(1)}`
+              : ""}
+            {incident.affected != null
+              ? ` · ${incident.affected} properties off`
+              : ""}
+            {fromHistory && lastSeenAt
+              ? ` · last seen ${relativeLabel(lastSeenAt)}`
               : ""}
           </p>
           <p className="mt-1 text-sm text-ink-soft">{incident.summary}</p>

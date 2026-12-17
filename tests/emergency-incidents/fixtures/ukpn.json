@@ -1,0 +1,93 @@
+{
+  "total_count": 16,
+  "results": [
+    {
+      "fault_id": "INCD-25529-I",
+      "licence_area": "East England",
+      "status": "In Progress",
+      "restored": 0,
+      "confirmed_off": 9.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:16+00:00",
+      "outage_start_date": "2026-12-17T11:35:00+00:00",
+      "date_of_restoration": null
+    },
+    {
+      "fault_id": "INCD-25517-I",
+      "licence_area": "London",
+      "status": "In Progress",
+      "restored": 0,
+      "confirmed_off": 46.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:18+00:00",
+      "outage_start_date": "2026-12-17T14:10:00+00:00",
+      "date_of_restoration": null
+    },
+    {
+      "fault_id": "INCD-84628-N",
+      "licence_area": "London",
+      "status": "Awaiting",
+      "restored": 0,
+      "confirmed_off": 5.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:18+00:00",
+      "outage_start_date": "2026-12-17T00:00:30+00:00",
+      "date_of_restoration": null
+    },
+    {
+      "fault_id": "INCD-654330-Z",
+      "licence_area": "East England",
+      "status": "Complete",
+      "restored": 198,
+      "confirmed_off": 12.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:16+00:00",
+      "outage_start_date": "2026-12-16T05:53:17+00:00",
+      "date_of_restoration": "2026-12-16T05:53:19+00:00"
+    },
+    {
+      "fault_id": "INCD-654544-Z",
+      "licence_area": "South East England",
+      "status": "In Progress",
+      "restored": 0,
+      "confirmed_off": 4.0,
+      "planned": "TRUE",
+      "as_at_date": "2026-12-17T15:33:16+00:00",
+      "outage_start_date": "2026-12-17T10:00:00+00:00",
+      "date_of_restoration": null
+    },
+    {
+      "fault_id": "INCD-654631-Z",
+      "licence_area": "South East England",
+      "status": "In Progress",
+      "restored": 0,
+      "confirmed_off": 3.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:17+00:00",
+      "outage_start_date": "2026-12-17T09:20:00+00:00",
+      "date_of_restoration": null
+    },
+    {
+      "fault_id": "INCD-999999-X",
+      "licence_area": "London",
+      "status": "In Progress",
+      "restored": 0,
+      "confirmed_off": 0.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:18+00:00",
+      "outage_start_date": "2026-12-17T08:00:00+00:00",
+      "date_of_restoration": null
+    },
+    {
+      "fault_id": "INCD-888888-Y",
+      "licence_area": "East England",
+      "status": "In Progress",
+      "restored": 0,
+      "confirmed_off": 7.0,
+      "planned": "FALSE",
+      "as_at_date": "2026-12-17T15:33:16+00:00",
+      "outage_start_date": "2026-12-17T07:30:00+00:00",
+      "date_of_restoration": "2026-12-17T09:00:00+00:00"
+    }
+  ]
+}

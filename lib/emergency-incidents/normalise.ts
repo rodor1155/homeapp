@@ -77,6 +77,20 @@ export type EonetEvent = {
 
 export type EonetResponse = { events?: EonetEvent[] };
 
+export type UkpnRecord = {
+  fault_id?: string | null;
+  licence_area?: string | null;
+  status?: string | null;
+  restored?: number | null;
+  confirmed_off?: number | null;
+  planned?: string | null;
+  as_at_date?: string | null;
+  outage_start_date?: string | null;
+  date_of_restoration?: string | null;
+};
+
+export type UkpnResponse = { results?: UkpnRecord[] };
+
 /* ------------------------------------------------------------------ */
 /* Link safety                                                         */
 /* ------------------------------------------------------------------ */
@@ -96,6 +110,7 @@ const TRUSTED_HOSTS = new Set([
   "nasa.gov",
   "noaa.gov",
   "usgs.gov",
+  "ukpowernetworks.opendatasoft.com",
 ]);
 
 const MAX_LINK_LENGTH = 500;
@@ -157,7 +172,8 @@ const REGION_KEYWORDS: Array<{ region: RegionId; words: string[] }> = [
   {
     region: "europe",
     words: [
-      "united kingdom", " england", " scotland", " wales", "ireland", "iceland",
+      "united kingdom", " england", " scotland", " wales", "ireland", "london",
+      "iceland",
       "norway", "sweden", "finland", "denmark", "germany", "france", "spain",
       "portugal", "italy", "greece", "turkey", "poland", "ukraine", "romania",
       "netherlands", "belgium", "switzerland", "austria", "czech", "hungary",
@@ -268,6 +284,7 @@ export const CATEGORY_BASE: Record<IncidentCategoryId, number> = {
   wildfire: 0.52,
   "severe-storm": 0.5,
   flood: 0.46,
+  "power-outage": 0.42,
   "other-hazard": 0.38,
 };
 
@@ -327,6 +344,14 @@ function isoFromEpoch(epoch: number | null | undefined): string | null {
   if (typeof epoch !== "number" || !Number.isFinite(epoch) || epoch <= 0) return null;
   const date = new Date(epoch);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/** Validates an already-ISO string (as UKPN returns) without normalising it. */
+function isoFromString(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text || Number.isNaN(Date.parse(text))) return null;
+  return text;
 }
 
 /** "73 km ENE of Dingxi, China" → "Dingxi, China". */
@@ -431,6 +456,81 @@ export function normaliseEonet(raw: EonetResponse): IncidentWithCoords[] {
 }
 
 /* ------------------------------------------------------------------ */
+/* UK Power Networks power outages                                     */
+/* ------------------------------------------------------------------ */
+
+const UKPN_SOURCE_URL =
+  "https://ukpowernetworks.opendatasoft.com/explore/assets/ukpn-national-energy-outage/";
+
+function ukpnSources(): IncidentSource[] {
+  const url = sanitiseLink(UKPN_SOURCE_URL);
+  return url ? [{ label: "UK Power Networks — live outages", url }] : [];
+}
+
+/**
+ * Normalises UK Power Networks outage records into incidents, applying the
+ * authoritative filter. Only unplanned, currently-in-progress faults with at
+ * least one customer reported off supply and no restoration date survive.
+ * This is regional data (UKPN's London, East and South East England licence
+ * areas) — never a statement about any one home.
+ *
+ * The server request also carries a `where` filter for the same rules, but
+ * this function is the source of truth: nothing is trusted from the remote
+ * filter, and nothing is ever inferred "clear" from a missing, stale or
+ * partial field.
+ */
+export function normaliseUkpn(raw: UkpnResponse): IncidentWithCoords[] {
+  const out: IncidentWithCoords[] = [];
+  const results = Array.isArray(raw?.results) ? raw.results : [];
+  for (const record of results) {
+    const faultId = clip(record?.fault_id, 80);
+    if (!faultId) continue; // partial: no identity, cannot surface it.
+
+    const status = (record?.status ?? "").trim().toLowerCase();
+    if (status !== "in progress") continue; // awaiting/complete are not "in progress".
+
+    const planned = (record?.planned ?? "").trim().toLowerCase();
+    if (planned !== "false") continue; // planned, or missing → not an unplanned fault.
+
+    const confirmedOff =
+      typeof record?.confirmed_off === "number"
+        ? record.confirmed_off
+        : Number(record?.confirmed_off);
+    if (!Number.isFinite(confirmedOff) || confirmedOff <= 0) continue;
+
+    // A restoration date means supplies are back on — never infer this from a
+    // missing/partial field; only an explicit value excludes the record.
+    if (record?.date_of_restoration) continue;
+
+    const asAt = isoFromString(record?.as_at_date);
+    if (!asAt) continue; // partial: no valid "as at" time, cannot label it fresh.
+
+    const occurredAt = isoFromString(record?.outage_start_date) ?? asAt;
+    const area = clip(record?.licence_area, 160);
+    const place = area || "the UK Power Networks area";
+    const affected = Math.round(confirmedOff);
+
+    out.push({
+      id: `ukpn:${faultId}`,
+      category: "power-outage",
+      title: `Power cut in ${place}`,
+      place,
+      region: classifyRegion(area, null),
+      magnitude: null,
+      magnitudeKind: null,
+      affected,
+      occurredAt,
+      updatedAt: asAt,
+      summary: `Unplanned power cut in ${place}, with around ${affected} properties reported off supply.`,
+      sources: ukpnSources(),
+      score: 0,
+      coords: null,
+    });
+  }
+  return scoreAll(out);
+}
+
+/* ------------------------------------------------------------------ */
 /* Scoring                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -480,8 +580,19 @@ function normalisedTitle(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+/** The provider part of an id, e.g. "usgs" in "usgs:us7000u61t". */
+function sourcePrefix(id: string): string {
+  const idx = id.indexOf(":");
+  return idx >= 0 ? id.slice(0, idx) : "";
+}
+
 function isSameEvent(a: InternalIncident, b: InternalIncident): boolean {
   if (a.category !== b.category) return false;
+  // De-duplication only exists to merge the same event reported by different
+  // providers (e.g. USGS + EONET). A single provider never lists one event
+  // twice under different ids, and generic titles (power outages in the same
+  // licence area) must not collapse into one another.
+  if (sourcePrefix(a.id) === sourcePrefix(b.id)) return false;
   const windowMs =
     a.category === "earthquake" ? 6 * 3_600_000 : 48 * 3_600_000;
   const timeDiff = Math.abs(Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
@@ -509,6 +620,7 @@ function mergeInto(target: InternalIncident, incoming: InternalIncident): void {
     target.region = incoming.region;
     target.magnitude = incoming.magnitude;
     target.magnitudeKind = incoming.magnitudeKind;
+    target.affected = incoming.affected ?? target.affected;
     target.occurredAt =
       Date.parse(incoming.occurredAt) < Date.parse(target.occurredAt)
         ? incoming.occurredAt
@@ -547,6 +659,7 @@ function toPublic(incident: InternalIncident): Incident {
     region: incident.region,
     magnitude: incident.magnitude,
     magnitudeKind: incident.magnitudeKind,
+    affected: incident.affected ?? null,
     occurredAt: incident.occurredAt,
     updatedAt: incident.updatedAt,
     summary: incident.summary,
@@ -575,6 +688,10 @@ export function reasonFor(incident: Incident): string {
       return "Active wildfire.";
     case "flood":
       return "Active flooding.";
+    case "power-outage":
+      return incident.affected != null
+        ? `Around ${incident.affected} properties without supply.`
+        : "Unplanned power cut in progress.";
     default:
       return "Recent hazard event.";
   }

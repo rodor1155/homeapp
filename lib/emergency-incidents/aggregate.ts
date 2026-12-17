@@ -3,9 +3,9 @@
  *
  * The one server-side entry point the API route calls. It:
  *  1. serves a short-lived in-process cache so a flurry of dashboard loads
- *     does not hammer the two public agencies,
+ *     does not hammer the three public sources,
  *  2. fetches each provider independently, so one failure never hides the
- *     other's data (partial results are still useful),
+ *     others' data (partial results are still useful),
  *  3. normalises, de-duplicates and groups into top issues via the pure
  *     functions in normalise.ts,
  *  4. records per-source health — ok / empty / error — and fails closed when
@@ -19,13 +19,16 @@ import {
   buildTopIssues,
   dedupe,
   normaliseEonet,
+  normaliseUkpn,
   normaliseUsgs,
   type EonetResponse,
   type IncidentWithCoords,
+  type UkpnResponse,
   type UsgsResponse,
 } from "@/lib/emergency-incidents/normalise";
 import {
   fetchEonetOpenEvents,
+  fetchUkpnOutages,
   fetchUsgsSignificant,
 } from "@/lib/emergency-incidents/fetch";
 import type {
@@ -43,7 +46,7 @@ type SourceOutcome =
 
 async function loadSource(
   id: SourceId,
-  fetchFn: () => Promise<UsgsResponse | EonetResponse>,
+  fetchFn: () => Promise<UsgsResponse | EonetResponse | UkpnResponse>,
   normaliseFn: (raw: never) => IncidentWithCoords[],
 ): Promise<SourceOutcome> {
   const checkedAt = new Date().toISOString();
@@ -93,23 +96,26 @@ export async function getIncidentsFeed(): Promise<IncidentsFeed> {
   const cached = cacheGet<IncidentsFeed>(CACHE_KEY);
   if (cached) return cached;
 
-  const [usgs, eonet] = await Promise.all([
+  const [usgs, eonet, ukpn] = await Promise.all([
     loadSource("usgs", fetchUsgsSignificant, normaliseUsgs as (r: never) => IncidentWithCoords[]),
     loadSource("eonet", fetchEonetOpenEvents, normaliseEonet as (r: never) => IncidentWithCoords[]),
+    loadSource("ukpn", fetchUkpnOutages, normaliseUkpn as (r: never) => IncidentWithCoords[]),
   ]);
 
   const incidents = dedupe([
     ...(usgs.ok ? usgs.incidents : []),
     ...(eonet.ok ? eonet.incidents : []),
+    ...(ukpn.ok ? ukpn.incidents : []),
   ]);
   const topIssues = buildTopIssues(incidents);
 
   const sources: SourceHealth[] = [
     healthFor(usgs, "USGS significant earthquakes"),
     healthFor(eonet, "NASA EONET"),
+    healthFor(ukpn, "UK Power Networks outages"),
   ];
 
-  const anyOk = usgs.ok || eonet.ok;
+  const anyOk = usgs.ok || eonet.ok || ukpn.ok;
   const feed: IncidentsFeed = {
     generatedAt: new Date().toISOString(),
     ok: anyOk,

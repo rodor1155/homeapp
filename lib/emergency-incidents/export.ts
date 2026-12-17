@@ -40,12 +40,22 @@ export function buildIncidentsExportJson(
   userState: IncidentUserState,
   options: ExportOptions = {},
 ): Record<string, unknown> {
+  const liveIds = new Set(feed.incidents.map((incident) => incident.id));
+  const history = Object.entries(userState.history)
+    .filter(([id]) => !liveIds.has(id))
+    .map(([id, entry]) => ({
+      id,
+      status: "previously seen",
+      lastSeenAt: entry.lastSeenAt,
+      incident: incidentToJson(entry.incident),
+    }));
   const payload: Record<string, unknown> = {
     app: "Hearth",
     title: "Major incidents",
     generatedAt: feed.generatedAt,
     topIssues: feed.topIssues.map((issue) => issueToJson(issue)),
     incidents: feed.incidents.map((incident) => incidentToJson(incident)),
+    history,
   };
   if (options.includeNotes) {
     payload.notes = { ...userState.notes };
@@ -75,6 +85,7 @@ function incidentToJson(incident: Incident): Record<string, unknown> {
     region: REGION_LABEL[incident.region],
     occurredAt: incident.occurredAt,
     updatedAt: incident.updatedAt,
+    ...(incident.affected != null ? { affected: incident.affected } : {}),
     summary: incident.summary,
     sources: incident.sources.map((source) => ({ label: source.label, url: source.url })),
   };
@@ -104,19 +115,36 @@ export function buildIncidentsHtml(
     )
     .join("\n");
 
+  const liveIds = new Set(feed.incidents.map((incident) => incident.id));
+
   const incidentRows = feed.incidents
     .map(
       (incident) => `
     <article class="incident">
       <h3>${escapeHtml(incident.title)}</h3>
-      <p class="meta">${escapeHtml(CATEGORY_LABEL[incident.category])} · ${escapeHtml(
-        REGION_LABEL[incident.region],
-      )} · ${escapeHtml(formatDate(incident.occurredAt))}</p>
+      <p class="meta">${incidentMetaHtml(incident)}</p>
       <p>${escapeHtml(incident.summary)}</p>
       ${sourcesHtml(incident.sources)}
       ${includeNotes && userState.notes[incident.id] ? `<p class="note"><strong>Note</strong> ${escapeHtml(userState.notes[incident.id])}</p>` : ""}
     </article>`,
     )
+    .join("\n");
+
+  const historyRows = Object.entries(userState.history)
+    .filter(([id]) => !liveIds.has(id))
+    .map(([id, entry]) => {
+      const incident = entry.incident;
+      return `
+    <article class="incident history">
+      <h3>${escapeHtml(incident.title)} <span class="badge">Previously seen</span></h3>
+      <p class="meta">${incidentMetaHtml(incident)} · last seen ${escapeHtml(
+        formatDate(entry.lastSeenAt),
+      )}</p>
+      <p>${escapeHtml(incident.summary)}</p>
+      ${sourcesHtml(incident.sources)}
+      ${includeNotes && userState.notes[id] ? `<p class="note"><strong>Note</strong> ${escapeHtml(userState.notes[id])}</p>` : ""}
+    </article>`;
+    })
     .join("\n");
 
   return `<!doctype html>
@@ -131,6 +159,8 @@ export function buildIncidentsHtml(
   h2 { font-size: 1.1rem; margin: 0 0 0.25rem; }
   h3 { font-size: 1rem; margin: 0 0 0.25rem; }
   .issue, .incident { border: 1px solid #e6e8ee; border-radius: 12px; padding: 0.9rem 1rem; margin: 0.75rem 0; }
+  .incident.history { background: #f4f5f8; border-style: dashed; }
+  .badge { display: inline-block; font-size: 0.7rem; font-weight: 600; color: #5b6478; border: 1px solid #c9cdd8; border-radius: 999px; padding: 0.05rem 0.5rem; vertical-align: middle; }
   .meta { color: #5b6478; font-size: 0.8rem; margin: 0 0 0.4rem; }
   .reason { font-weight: 600; margin: 0 0 0.4rem; }
   .note { background: #f6f1e7; border-radius: 8px; padding: 0.6rem 0.75rem; }
@@ -149,7 +179,11 @@ ${issueRows || "<p>No current top issues.</p>"}
 <h2>All incidents</h2>
 ${incidentRows || "<p>No current incidents.</p>"}
 </section>
-<p class="footer">Source-backed situational awareness from public agencies (USGS and NASA EONET). This is not a warning or an instruction to act — follow local official guidance.</p>
+${historyRows ? `<section>
+<h2>Previously seen</h2>
+${historyRows}
+</section>` : ""}
+<p class="footer">Source-backed situational awareness from public agencies (USGS, NASA EONET and UK Power Networks — CC BY 4.0). This is not a warning or an instruction to act — follow local official guidance.</p>
 </body>
 </html>`;
 }
@@ -163,6 +197,18 @@ function sourcesHtml(sources: TopIssue["sources"]): string {
     )
     .join("");
   return `<ul class="sources">${items}</ul>`;
+}
+
+function incidentMetaHtml(incident: Incident): string {
+  const parts = [
+    escapeHtml(CATEGORY_LABEL[incident.category]),
+    escapeHtml(REGION_LABEL[incident.region]),
+    escapeHtml(formatDate(incident.occurredAt)),
+  ];
+  if (incident.affected != null) {
+    parts.push(`${incident.affected} properties off`);
+  }
+  return parts.join(" · ");
 }
 
 function formatDate(iso: string): string {

@@ -2,7 +2,7 @@
  * Hearth — global major incidents: third-party fetch (server only).
  *
  * Everything here runs on Node behind the API route, never in the browser and
- * never at build time. The two providers are fixed, hard-coded HTTPS hosts on
+ * never at build time. The three providers are fixed, hard-coded HTTPS hosts on
  * public agency infrastructure. Every request fails closed:
  *  - no redirects are followed (a redirect means the host changed — stop),
  *  - a hard byte cap and a deadline bound every response,
@@ -15,6 +15,7 @@ import "server-only";
 
 import type {
   EonetResponse,
+  UkpnResponse,
   UsgsResponse,
 } from "@/lib/emergency-incidents/normalise";
 
@@ -25,6 +26,10 @@ const USGS_SIGNIFICANT_URL =
 /** NASA EONET open natural events (v3 JSON), trimmed to the recent end. */
 const EONET_EVENTS_URL =
   "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=60";
+
+/** UK Power Networks "National Energy Outage" records (keyless, CC BY 4.0). */
+const UKPN_OUTAGES_URL =
+  "https://ukpowernetworks.opendatasoft.com/api/explore/v2.1/catalog/datasets/ukpn-national-energy-outage/records";
 
 const MAX_BYTES = 2_000_000;
 const TIMEOUT_MS = 10_000;
@@ -138,10 +143,54 @@ function isEonetResponse(value: unknown): value is EonetResponse {
   );
 }
 
+function isUkpnResponse(value: unknown): value is UkpnResponse {
+  return (
+    typeof value === "object" &&
+    value != null &&
+    Array.isArray((value as UkpnResponse).results)
+  );
+}
+
 export async function fetchUsgsSignificant(): Promise<UsgsResponse> {
   return fetchJsonLimited(USGS_SIGNIFICANT_URL, isUsgsResponse, "USGS");
 }
 
 export async function fetchEonetOpenEvents(): Promise<EonetResponse> {
   return fetchJsonLimited(EONET_EVENTS_URL, isEonetResponse, "NASA EONET");
+}
+
+/** The fields we ask UKPN for. `select` keeps postcodes (and geometry) out of
+ *  the response entirely — this is regional licence-area data, not addresses. */
+const UKPN_SELECT = [
+  "fault_id",
+  "licence_area",
+  "status",
+  "restored",
+  "confirmed_off",
+  "planned",
+  "as_at_date",
+  "outage_start_date",
+  "date_of_restoration",
+].join(",");
+
+/** Same filter rules as normaliseUkpn, expressed for the server. This is a
+ *  best-effort payload reduction — normaliseUkpn re-applies every rule and is
+ *  the authoritative filter, so a remote mis-parse can never show a fault that
+ *  is not genuinely an unplanned, in-progress, off-supply outage. */
+const UKPN_WHERE =
+  'status="In Progress" AND confirmed_off>0 AND planned="FALSE" AND date_of_restoration IS NULL';
+
+export function ukpnOutagesUrl(): string {
+  const params = new URLSearchParams({
+    select: UKPN_SELECT,
+    where: UKPN_WHERE,
+    limit: "100",
+  });
+  // URLSearchParams encodes spaces as "+"; Opendatasoft accepts both, but we
+  // normalise to "%20" to keep the exact, verified request shape.
+  return `${UKPN_OUTAGES_URL}?${params.toString().replace(/\+/g, "%20")}`;
+}
+
+export async function fetchUkpnOutages(): Promise<UkpnResponse> {
+  return fetchJsonLimited(ukpnOutagesUrl(), isUkpnResponse, "UK Power Networks");
 }

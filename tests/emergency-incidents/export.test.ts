@@ -95,3 +95,58 @@ describe("buildIncidentsHtml", () => {
     expect(buildIncidentsHtml(feed, state, { includeNotes: true })).toContain("secret");
   });
 });
+
+describe("history in exports", () => {
+  it("lists previously-seen incidents separately with a last-seen time", () => {
+    const state = {
+      ...emptyState(),
+      history: {
+        "eonet:gone": {
+          incident: { ...feed.incidents[0], id: "eonet:gone", title: "Old flood" },
+          lastSeenAt: "2026-12-16T09:00:00.000Z",
+        },
+      },
+    };
+    const data = buildIncidentsExportJson(feed, state);
+    const history = data.history as Array<Record<string, unknown>>;
+    expect(history).toHaveLength(1);
+    expect(history[0].id).toBe("eonet:gone");
+    expect(history[0].status).toBe("previously seen");
+    expect(history[0].lastSeenAt).toBe("2026-12-16T09:00:00.000Z");
+  });
+
+  it("includes a previously-seen section in HTML and keeps notes opt-in", () => {
+    const state = {
+      ...emptyState(),
+      notes: { "eonet:gone": "secret" },
+      history: {
+        "eonet:gone": {
+          incident: { ...feed.incidents[0], id: "eonet:gone", title: "Old flood" },
+          lastSeenAt: "2026-12-16T09:00:00.000Z",
+        },
+      },
+    };
+    const html = buildIncidentsHtml(feed, state);
+    expect(html).toContain("Previously seen");
+    expect(html).toContain("Old flood");
+    expect(html).not.toContain("secret");
+    expect(buildIncidentsHtml(feed, state, { includeNotes: true })).toContain("secret");
+  });
+
+  it("shows the affected count for power outages", () => {
+    const powerFeed: IncidentsFeed = {
+      ...feed,
+      incidents: [
+        {
+          ...feed.incidents[0],
+          id: "ukpn:INCD-1",
+          category: "power-outage",
+          affected: 46,
+        },
+      ],
+    };
+    const data = buildIncidentsExportJson(powerFeed, emptyState());
+    const incidents = data.incidents as Array<Record<string, unknown>>;
+    expect(incidents[0].affected).toBe(46);
+  });
+});
